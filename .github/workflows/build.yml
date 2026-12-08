@@ -13,9 +13,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 cpio device-tree-compiler clang-18 lld-18 llvm-18 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
           mkdir -p toolchain/bin
-          for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-strip llvm-readelf llvm-as; do
+          for tool in clang clang++ llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-strip llvm-readelf llvm-as; do
             ln -sf /usr/bin/${tool}-18 toolchain/bin/${tool}
           done
+          ln -sf /usr/bin/lld-18 toolchain/bin/ld.lld
+          ln -sf /usr/bin/lld-18 toolchain/bin/lld
+          sudo ln -sf /usr/bin/lld-18 /usr/bin/ld.lld
 
       - name: Checkout Kernel Source
         uses: actions/checkout@v4
@@ -122,6 +125,7 @@ jobs:
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
             CC=clang \
+            LD=ld.lld \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
