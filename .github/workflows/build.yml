@@ -7,24 +7,21 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Maximize Build Space
+      - name: Maximize Build Space & Install Ubuntu Clang 18
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 cpio device-tree-compiler
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 cpio device-tree-compiler clang-18 lld-18 llvm-18 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+          mkdir -p toolchain/bin
+          for tool in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-strip llvm-readelf llvm-as; do
+            ln -sf /usr/bin/${tool}-18 toolchain/bin/${tool}
+          done
 
       - name: Checkout Kernel Source
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
-
-      - name: Setup Clang Toolchain
-        run: |
-          mkdir -p toolchain
-          cd toolchain
-          wget -q https://github.com/ZyCromerZ/Clang/releases/download/18.0.0-20231215-release/Clang-18.0.0-20231215.tar.gz
-          tar -xf Clang-18.0.0-20231215.tar.gz
-          rm -f Clang-18.0.0-20231215.tar.gz
+          submodules: false
 
       - name: Setup KernelSU-Next v3.4.2 Legacy
         run: |
@@ -116,7 +113,7 @@ jobs:
           CONFIG_KPROBE_EVENTS=y
           EOC
 
-      - name: Compile Kernel
+      - name: Compile Kernel (Image Only like HoshinoNeko)
         run: |
           export PATH="$PWD/toolchain/bin:$PATH"
           export ARCH=arm64
@@ -132,7 +129,7 @@ jobs:
             LLVM_IAS=1 \
             Image
 
-      - name: Package AnyKernel3
+      - name: Package AnyKernel3 (HoshinoNeko Style - Image Only for vili)
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
