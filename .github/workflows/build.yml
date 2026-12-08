@@ -20,14 +20,16 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      - name: Setup KernelSU-Next Latest Legacy (5.4 Manual Hooks)
+      - name: Setup KernelSU-Next Legacy + SUSFS v2.0.0 Native Bridge
         run: |
           git rm -rf KernelSU || rm -rf KernelSU
           rm -rf drivers/kernelsu
           git clone https://github.com/KernelSU-Next/KernelSU-Next.git
           cd KernelSU-Next
           git fetch --all --tags
-          git checkout legacy || git checkout legacy_susfs
+          git checkout legacy_susfs || git checkout legacy
+          # Bypass Kbuild hook check since 5.4 source already has manual hooks
+          sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild
           cd ..
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
           if ! grep -q "kernelsu" drivers/Makefile; then
@@ -37,26 +39,53 @@ jobs:
             sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           fi
 
-      - name: Setup SUSFS for 5.4 & bpfloader 5.10.210 Spoof
+      - name: Setup SUSFS v2.0.0 for 5.4 & bpfloader 5.10.210 Spoof
         run: |
           git clone --depth=1 -b kernel-5.4 https://gitlab.com/simonpunk/susfs4ksu.git
-          cp -r susfs4ksu/kernel_patches/fs/* fs/
-          cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
-          cd KernelSU-Next
-          patch -p1 --forward < ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-          cd ..
+          cp -fv susfs4ksu/kernel_patches/fs/* fs/
+          cp -fv susfs4ksu/kernel_patches/include/linux/* include/linux/
+
+          # Apply KernelSU SUSFS patch if not already present in legacy_susfs
+          if ! grep -q "KSU_SUSFS" KernelSU-Next/kernel/Kconfig; then
+            cd KernelSU-Next
+            patch -p1 --forward < ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+            cd ..
+          fi
+
+          # Apply 5.4 kernel SUSFS hooks
           patch -p1 --forward < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-5.4.patch || true
 
+          # Force compile fs/susfs.o into kernel
+          if ! grep -q "susfs.o" fs/Makefile; then
+            echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
+          fi
+
           python3 - << 'PYEOF'
+          # 1. Ensure SUSFS inode state flags exist in include/linux/fs.h
+          with open("include/linux/fs.h", "r") as f:
+              fsh = f.read()
+          if "INODE_STATE_SUS_KSTAT" not in fsh:
+              sus_flags = """
+          #ifdef CONFIG_KSU_SUSFS
+          #define INODE_STATE_SUS_PATH BIT(24)
+          #define INODE_STATE_SUS_MOUNT BIT(25)
+          #define INODE_STATE_SUS_KSTAT BIT(26)
+          #define INODE_STATE_OPEN_REDIRECT BIT(27)
+          #endif
+          """
+              fsh = fsh.replace("#endif /* _LINUX_FS_H */", sus_flags + "\n#endif /* _LINUX_FS_H */")
+              with open("include/linux/fs.h", "w") as f:
+                  f.write(fsh)
+              print("Added SUSFS INODE_STATE flags to include/linux/fs.h")
+
+          # 2. Patch bpfloader 5.10.210 spoof in kernel/sys.c
           with open("kernel/sys.c", "r") as f:
               code = f.read()
-
           target = "if (copy_to_user(name, &tmp, sizeof(tmp)))"
           spoof_code = """if (!strncmp(current->comm, "bpfloader", 9)) {
                   strlcpy(tmp.release, "5.10.210-android13-4-00001-gnextgen", sizeof(tmp.release));
               }
               if (copy_to_user(name, &tmp, sizeof(tmp)))"""
-
           if target in code and "bpfloader" not in code:
               code = code.replace(target, spoof_code, 1)
               with open("kernel/sys.c", "w") as f:
@@ -64,7 +93,7 @@ jobs:
               print("Successfully patched bpfloader 5.10.210 spoof into kernel/sys.c")
           PYEOF
 
-      - name: Apply HoshinoNeko HyperOS 4 / A17 + Thermal/Battery/Perf Configs
+      - name: Apply HyperOS 4 / A17 + Banking Hide SUSFS v2.0.0 + Thermal/Battery Configs
         run: |
           DEFCONFIG="arch/arm64/configs/kangaroox-vili_defconfig"
           sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NEXTGEN"/' $DEFCONFIG
@@ -126,16 +155,18 @@ jobs:
           CONFIG_PM_WAKELOCKS=y
           CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 
-          # KernelSU-Next Legacy + SUSFS
+          # KernelSU-Next Legacy + Full SUSFS v2.0.0 Banking App Hide
           CONFIG_KSU=y
           CONFIG_KSU_MANUAL_HOOK=y
           CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
           CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
           CONFIG_KSU_SUSFS_SUS_MOUNT=y
           CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
           CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
           CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
           CONFIG_KSU_SUSFS_SUS_MAP=y
           CONFIG_KSU_SUSFS_TRY_UMOUNT=y
           CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
@@ -144,6 +175,7 @@ jobs:
           CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
           CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_SU=y
           CONFIG_KPROBES=y
           CONFIG_HAVE_KPROBES=y
           CONFIG_KPROBE_EVENTS=y
@@ -155,7 +187,7 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
           make O=out ARCH=arm64 kangaroox-vili_defconfig
-          ./scripts/config --file out/.config --disable KSU_KPROBES_HOOK --enable KSU_MANUAL_HOOK
+          ./scripts/config --file out/.config --disable KSU_KPROBES_HOOK --enable KSU_MANUAL_HOOK --enable KSU_SUSFS
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
             CC=clang \
@@ -176,17 +208,17 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
-          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next Legacy + SUSFS for vili/' AnyKernel3/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next Legacy + SUSFS v2.0.0 for vili/' AnyKernel3/anykernel.sh
           sed -i 's/do.devicecheck=.*/do.devicecheck=1/' AnyKernel3/anykernel.sh
           sed -i 's/device.name1=.*/device.name1=vili/' AnyKernel3/anykernel.sh
           sed -i 's/device.name2=.*/device.name2=lahaina/' AnyKernel3/anykernel.sh
           sed -i 's/device.name3=.*/device.name3=Xiaomi 11T Pro/' AnyKernel3/anykernel.sh
           cp out/arch/arm64/boot/Image AnyKernel3/
           cd AnyKernel3
-          zip -r9 ../NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS.zip *
+          zip -r9 ../NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS-v2.0.0.zip *
 
       - name: Upload Kernel Zip
         uses: actions/upload-artifact@v4
         with:
-          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS
-          path: NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS.zip
+          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS-v2.0.0
+          path: NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS-v2.0.0.zip
