@@ -1,0 +1,152 @@
+name: Build NextGen V3 Kernel (vili - HyperOS 4 / A17)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Maximize Build Space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 cpio device-tree-compiler
+
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Clang Toolchain
+        run: |
+          mkdir -p toolchain
+          cd toolchain
+          wget -q https://github.com/ZyCromerZ/Clang/releases/download/18.0.0-20231215-release/Clang-18.0.0-20231215.tar.gz
+          tar -xf Clang-18.0.0-20231215.tar.gz
+          rm -f Clang-18.0.0-20231215.tar.gz
+
+      - name: Setup KernelSU-Next v3.4.2 Legacy
+        run: |
+          git rm -rf KernelSU || rm -rf KernelSU
+          rm -rf drivers/kernelsu
+          git clone https://github.com/KernelSU-Next/KernelSU-Next.git
+          cd KernelSU-Next
+          git fetch --all --tags
+          git checkout v3.4.2 || git checkout legacy
+          cd ..
+          ln -sf ../KernelSU-Next/kernel drivers/kernelsu
+          if ! grep -q "kernelsu" drivers/Makefile; then
+            echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          fi
+          if ! grep -q "kernelsu/Kconfig" drivers/Kconfig; then
+            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          fi
+
+      - name: Setup SUSFS for 5.4
+        run: |
+          git clone --depth=1 -b kernel-5.4 https://gitlab.com/simonpunk/susfs4ksu.git
+          cp -r susfs4ksu/kernel_patches/fs/* fs/
+          cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
+          cd KernelSU-Next
+          patch -p1 --forward < ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          cd ..
+          patch -p1 --forward < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-5.4.patch || true
+
+      - name: Apply HoshinoNeko HyperOS 4 / A17 / Full eBPF / KSU Configs
+        run: |
+          DEFCONFIG="arch/arm64/configs/kangaroox-vili_defconfig"
+          sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NextGen-V3"/' $DEFCONFIG
+          cat << 'EOC' >> $DEFCONFIG
+          CONFIG_BPF=y
+          CONFIG_BPF_SYSCALL=y
+          CONFIG_CGROUP_BPF=y
+          CONFIG_BPF_JIT=y
+          CONFIG_BPF_JIT_ALWAYS_ON=y
+          CONFIG_HAVE_EBPF_JIT=y
+          CONFIG_BPF_EVENTS=y
+          CONFIG_BPF_STREAM_PARSER=y
+          CONFIG_NETFILTER_XT_MATCH_BPF=y
+          CONFIG_NET_CLS_BPF=y
+          CONFIG_DEVTMPFS=y
+          CONFIG_DEVTMPFS_MOUNT=y
+          CONFIG_USERFAULTFD=y
+          CONFIG_HAVE_ARCH_USERFAULTFD_MINOR=y
+          CONFIG_TMPFS_XATTR=y
+          CONFIG_TMPFS_POSIX_ACL=y
+          CONFIG_OVERLAY_FS=y
+          CONFIG_OVERLAY_FS_REDIRECT_DIR=y
+          CONFIG_OVERLAY_FS_INDEX=y
+          CONFIG_EROFS_FS=y
+          CONFIG_EROFS_FS_XATTR=y
+          CONFIG_EROFS_FS_POSIX_ACL=y
+          CONFIG_EROFS_FS_SECURITY=y
+          CONFIG_EROFS_FS_ZIP=y
+          CONFIG_F2FS_FS_COMPRESSION=y
+          CONFIG_F2FS_FS_LZ4=y
+          CONFIG_F2FS_FS_LZ4HC=y
+          CONFIG_F2FS_FS_LZO=y
+          CONFIG_F2FS_FS_LZORLE=y
+          CONFIG_F2FS_FS_ZSTD=y
+          CONFIG_F2FS_IOSTAT=y
+          CONFIG_F2FS_STAT_FS=y
+          CONFIG_ZRAM_DEF_COMP_LZ4=y
+          CONFIG_ZRAM_WRITEBACK=y
+          CONFIG_MMC_CQHCI_CRYPTO=y
+          CONFIG_MMC_CQHCI_CRYPTO_QTI=y
+          CONFIG_MMC_CRYPTO=y
+          CONFIG_KSU=y
+          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KPROBES=y
+          CONFIG_HAVE_KPROBES=y
+          CONFIG_KPROBE_EVENTS=y
+          EOC
+
+      - name: Compile Kernel
+        run: |
+          export PATH="$PWD/toolchain/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          make O=out ARCH=arm64 kangaroox-vili_defconfig
+          make -j$(nproc --all) O=out \
+            ARCH=arm64 \
+            CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            Image
+
+      - name: Package AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
+          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
+          sed -i 's/kernel.string=.*/kernel.string=NextGen V3 KernelSU-Next 3.4.2 + SUSFS for vili/' AnyKernel3/anykernel.sh
+          sed -i 's/do.devicecheck=.*/do.devicecheck=1/' AnyKernel3/anykernel.sh
+          sed -i 's/device.name1=.*/device.name1=vili/' AnyKernel3/anykernel.sh
+          sed -i 's/device.name2=.*/device.name2=lahaina/' AnyKernel3/anykernel.sh
+          sed -i 's/device.name3=.*/device.name3=Xiaomi 11T Pro/' AnyKernel3/anykernel.sh
+          cp out/arch/arm64/boot/Image AnyKernel3/
+          cd AnyKernel3
+          zip -r9 ../NextGen-V3-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS.zip *
+
+      - name: Upload Kernel Zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: NextGen-V3-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS
+          path: NextGen-V3-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS.zip
