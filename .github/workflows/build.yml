@@ -78,6 +78,7 @@ jobs:
           CONFIG_EROFS_FS_ZIP=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_F2FS_FS_LZ4=y
+          # CONFIG_F2FS_FS_LZ4HC is not set
           CONFIG_F2FS_FS_LZO=y
           CONFIG_F2FS_FS_LZORLE=y
           CONFIG_F2FS_FS_ZSTD=y
@@ -115,6 +116,7 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
           make O=out ARCH=arm64 kangaroox-vili_defconfig
+          ./scripts/config --file out/.config --disable F2FS_FS_LZ4HC
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
             CC=clang \
