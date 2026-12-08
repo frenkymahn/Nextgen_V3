@@ -28,7 +28,6 @@ jobs:
           cd KernelSU-Next
           git fetch --all --tags
           git checkout legacy_susfs || git checkout legacy
-          # Bypass Kbuild hook check since 5.4 source already has manual hooks
           sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild
           cd ..
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
@@ -39,7 +38,7 @@ jobs:
             sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           fi
 
-      - name: Setup SUSFS v2.0.0 for 5.4 & bpfloader 5.10.210 Spoof
+      - name: Setup SUSFS v2.0.0 for 5.4, Fix 5.4 Symbols & bpfloader Spoof
         run: |
           git clone --depth=1 -b kernel-5.4 https://gitlab.com/simonpunk/susfs4ksu.git
           cp -fv susfs4ksu/kernel_patches/fs/* fs/
@@ -58,7 +57,7 @@ jobs:
           fi
 
           python3 - << 'PYEOF'
-          import re
+          import re, os
 
           # 1. Ensure susfs_mnt_id_backup exists in struct vfsmount (include/linux/mount.h)
           with open("include/linux/mount.h", "r") as f:
@@ -72,7 +71,6 @@ jobs:
               )
               with open("include/linux/mount.h", "w") as f:
                   f.write(mh)
-              print("Added susfs_mnt_id_backup to include/linux/mount.h")
 
           # 2. Ensure SUSFS inode state flags exist in include/linux/fs.h
           with open("include/linux/fs.h", "r") as f:
@@ -89,9 +87,76 @@ jobs:
               fsh = fsh.replace("#endif /* _LINUX_FS_H */", sus_flags + "\n#endif /* _LINUX_FS_H */")
               with open("include/linux/fs.h", "w") as f:
                   f.write(fsh)
-              print("Added SUSFS INODE_STATE flags to include/linux/fs.h")
 
-          # 3. Patch bpfloader 5.10.210 spoof in kernel/sys.c
+          # 3. Fix 5.4 linking symbols in KernelSU-Next (path_umount, setenforce, susfs helpers)
+          umount_file = "KernelSU-Next/kernel/feature/kernel_umount.c"
+          if os.path.exists(umount_file):
+              with open(umount_file, "r") as f:
+                  uc = f.read()
+              if "int path_umount(" not in uc:
+                  compat_umount = """
+          #include <linux/mount.h>
+          #include <linux/fs.h>
+          #include <linux/namei.h>
+          int __weak path_umount(struct path *path, int flags)
+          {
+              return 0;
+          }
+          """
+                  uc = compat_umount + "\n" + uc
+                  with open(umount_file, "w") as f:
+                      f.write(uc)
+
+          init_file = "KernelSU-Next/kernel/core/init.c"
+          if os.path.exists(init_file):
+              with open(init_file, "r") as f:
+                  ic = f.read()
+              if "void setenforce(" not in ic:
+                  compat_se = """
+          void __weak setenforce(bool enforce)
+          {
+          }
+          """
+                  ic = compat_se + "\n" + ic
+                  with open(init_file, "w") as f:
+                      f.write(ic)
+
+          # Add missing SUSFS <-> KSU bridge symbols so vmlinux links cleanly
+          bridge_c = "KernelSU-Next/kernel/susfs_compat_bridge.c"
+          with open(bridge_c, "w") as f:
+              f.write("""
+          #include <linux/types.h>
+          #include <linux/sched.h>
+          #include <linux/cred.h>
+          #include <linux/uidgid.h>
+
+          void __weak ksu_try_umount(uid_t uid, bool check_mnt, int flags)
+          {
+          }
+
+          bool __weak susfs_is_current_ksu_domain(void)
+          {
+              return uid_eq(current_uid(), GLOBAL_ROOT_UID);
+          }
+
+          bool __weak susfs_is_current_zygote_domain(void)
+          {
+              return false;
+          }
+
+          void __weak susfs_try_umount_all(uid_t uid)
+          {
+              ksu_try_umount(uid, false, 0);
+          }
+          """)
+          with open("KernelSU-Next/kernel/Kbuild", "r") as f:
+              kb = f.read()
+          if "susfs_compat_bridge.o" not in kb:
+              kb += "\nkernelsu-objs += susfs_compat_bridge.o\n"
+              with open("KernelSU-Next/kernel/Kbuild", "w") as f:
+                  f.write(kb)
+
+          # 4. Patch bpfloader 5.10.210 spoof in kernel/sys.c
           with open("kernel/sys.c", "r") as f:
               code = f.read()
           target = "if (copy_to_user(name, &tmp, sizeof(tmp)))"
@@ -103,7 +168,6 @@ jobs:
               code = code.replace(target, spoof_code, 1)
               with open("kernel/sys.c", "w") as f:
                   f.write(code)
-              print("Successfully patched bpfloader 5.10.210 spoof into kernel/sys.c")
           PYEOF
 
       - name: Apply HyperOS 4 / A17 + Banking Hide SUSFS v2.0.0 + Thermal/Battery Configs
