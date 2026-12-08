@@ -20,14 +20,14 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      - name: Setup KernelSU-Next v3.4.2 Legacy
+      - name: Setup KernelSU-Next Latest Legacy (5.4 Manual Hooks)
         run: |
           git rm -rf KernelSU || rm -rf KernelSU
           rm -rf drivers/kernelsu
           git clone https://github.com/KernelSU-Next/KernelSU-Next.git
           cd KernelSU-Next
           git fetch --all --tags
-          git checkout v3.4.2 || git checkout legacy
+          git checkout legacy || git checkout legacy_susfs
           cd ..
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
           if ! grep -q "kernelsu" drivers/Makefile; then
@@ -37,7 +37,7 @@ jobs:
             sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           fi
 
-      - name: Setup SUSFS for 5.4
+      - name: Setup SUSFS for 5.4 & bpfloader 5.10.210 Spoof
         run: |
           git clone --depth=1 -b kernel-5.4 https://gitlab.com/simonpunk/susfs4ksu.git
           cp -r susfs4ksu/kernel_patches/fs/* fs/
@@ -46,6 +46,23 @@ jobs:
           patch -p1 --forward < ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
           cd ..
           patch -p1 --forward < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-5.4.patch || true
+
+          python3 - << 'PYEOF'
+          with open("kernel/sys.c", "r") as f:
+              code = f.read()
+
+          target = "if (copy_to_user(name, &tmp, sizeof(tmp)))"
+          spoof_code = """if (!strncmp(current->comm, "bpfloader", 9)) {
+                  strlcpy(tmp.release, "5.10.210-android13-4-00001-gnextgen", sizeof(tmp.release));
+              }
+              if (copy_to_user(name, &tmp, sizeof(tmp)))"""
+
+          if target in code and "bpfloader" not in code:
+              code = code.replace(target, spoof_code, 1)
+              with open("kernel/sys.c", "w") as f:
+                  f.write(code)
+              print("Successfully patched bpfloader 5.10.210 spoof into kernel/sys.c")
+          PYEOF
 
       - name: Apply HoshinoNeko HyperOS 4 / A17 + Thermal/Battery/Perf Configs
         run: |
@@ -109,7 +126,7 @@ jobs:
           CONFIG_PM_WAKELOCKS=y
           CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 
-          # KernelSU-Next v3.4.2 + SUSFS
+          # KernelSU-Next Legacy + SUSFS
           CONFIG_KSU=y
           CONFIG_KSU_MANUAL_HOOK=y
           CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
@@ -159,17 +176,17 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
-          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next 3.4.2 + SUSFS for vili/' AnyKernel3/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next Legacy + SUSFS for vili/' AnyKernel3/anykernel.sh
           sed -i 's/do.devicecheck=.*/do.devicecheck=1/' AnyKernel3/anykernel.sh
           sed -i 's/device.name1=.*/device.name1=vili/' AnyKernel3/anykernel.sh
           sed -i 's/device.name2=.*/device.name2=lahaina/' AnyKernel3/anykernel.sh
           sed -i 's/device.name3=.*/device.name3=Xiaomi 11T Pro/' AnyKernel3/anykernel.sh
           cp out/arch/arm64/boot/Image AnyKernel3/
           cd AnyKernel3
-          zip -r9 ../NEXTGEN-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS.zip *
+          zip -r9 ../NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS.zip *
 
       - name: Upload Kernel Zip
         uses: actions/upload-artifact@v4
         with:
-          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS
-          path: NEXTGEN-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS.zip
+          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS
+          path: NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS.zip
