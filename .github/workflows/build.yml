@@ -45,23 +45,36 @@ jobs:
           cp -fv susfs4ksu/kernel_patches/fs/* fs/
           cp -fv susfs4ksu/kernel_patches/include/linux/* include/linux/
 
-          # Apply KernelSU SUSFS patch if not already present in legacy_susfs
           if ! grep -q "KSU_SUSFS" KernelSU-Next/kernel/Kconfig; then
             cd KernelSU-Next
             patch -p1 --forward < ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
             cd ..
           fi
 
-          # Apply 5.4 kernel SUSFS hooks
           patch -p1 --forward < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-5.4.patch || true
 
-          # Force compile fs/susfs.o into kernel
           if ! grep -q "susfs.o" fs/Makefile; then
             echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
           fi
 
           python3 - << 'PYEOF'
-          # 1. Ensure SUSFS inode state flags exist in include/linux/fs.h
+          import re
+
+          # 1. Ensure susfs_mnt_id_backup exists in struct vfsmount (include/linux/mount.h)
+          with open("include/linux/mount.h", "r") as f:
+              mh = f.read()
+          if "susfs_mnt_id_backup" not in mh:
+              mh = re.sub(
+                  r'(struct\s+vfsmount\s*\{)',
+                  r'\1\n#ifdef CONFIG_KSU_SUSFS\n\tu64 susfs_mnt_id_backup;\n#endif',
+                  mh,
+                  count=1
+              )
+              with open("include/linux/mount.h", "w") as f:
+                  f.write(mh)
+              print("Added susfs_mnt_id_backup to include/linux/mount.h")
+
+          # 2. Ensure SUSFS inode state flags exist in include/linux/fs.h
           with open("include/linux/fs.h", "r") as f:
               fsh = f.read()
           if "INODE_STATE_SUS_KSTAT" not in fsh:
@@ -78,7 +91,7 @@ jobs:
                   f.write(fsh)
               print("Added SUSFS INODE_STATE flags to include/linux/fs.h")
 
-          # 2. Patch bpfloader 5.10.210 spoof in kernel/sys.c
+          # 3. Patch bpfloader 5.10.210 spoof in kernel/sys.c
           with open("kernel/sys.c", "r") as f:
               code = f.read()
           target = "if (copy_to_user(name, &tmp, sizeof(tmp)))"
