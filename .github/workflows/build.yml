@@ -1,4 +1,4 @@
-name: Build NextGen V3 Kernel (vili - HyperOS 4 / A17)
+name: Build NEXTGEN Kernel (vili - HyperOS 4 / A17)
 
 on:
   workflow_dispatch:
@@ -50,7 +50,7 @@ jobs:
       - name: Apply HoshinoNeko HyperOS 4 / A17 / Full eBPF / KSU Configs
         run: |
           DEFCONFIG="arch/arm64/configs/kangaroox-vili_defconfig"
-          sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NextGen-V3"/' $DEFCONFIG
+          sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NEXTGEN"/' $DEFCONFIG
           cat << 'EOC' >> $DEFCONFIG
           CONFIG_BPF=y
           CONFIG_BPF_SYSCALL=y
@@ -130,17 +130,17 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
-          sed -i 's/kernel.string=.*/kernel.string=NextGen V3 KernelSU-Next 3.4.2 + SUSFS for vili/' AnyKernel3/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next 3.4.2 + SUSFS for vili/' AnyKernel3/anykernel.sh
           sed -i 's/do.devicecheck=.*/do.devicecheck=1/' AnyKernel3/anykernel.sh
           sed -i 's/device.name1=.*/device.name1=vili/' AnyKernel3/anykernel.sh
           sed -i 's/device.name2=.*/device.name2=lahaina/' AnyKernel3/anykernel.sh
           sed -i 's/device.name3=.*/device.name3=Xiaomi 11T Pro/' AnyKernel3/anykernel.sh
           cp out/arch/arm64/boot/Image AnyKernel3/
           cd AnyKernel3
-          zip -r9 ../NextGen-V3-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS.zip *
+          zip -r9 ../NEXTGEN-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS.zip *
 
       - name: Upload Kernel Zip
         uses: actions/upload-artifact@v4
         with:
-          name: NextGen-V3-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS
-          path: NextGen-V3-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS.zip
+          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS
+          path: NEXTGEN-vili-HyperOS4-A17-KSUNext-3.4.2-SUSFS.zip
