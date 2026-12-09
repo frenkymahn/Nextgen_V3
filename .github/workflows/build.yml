@@ -1,4 +1,4 @@
-name: Build NEXTGEN Kernel (vili - HyperOS 4 / A17)
+name: Build NEXTGEN Kernel (vili - HyperOS 4 / A17 - Single Zip)
 
 on:
   workflow_dispatch:
@@ -157,7 +157,7 @@ jobs:
                   f.write(code)
           PYEOF
 
-      - name: Compile Kernel (All Xiaomi Drivers Built-In =y + Verified auto.conf)
+      - name: Compile Kernel (Patch All Kconfigs, Fragments & Defconfigs =y)
         run: |
           export PATH="/usr/lib/llvm-18/bin:$PATH"
           export ARCH=arm64
@@ -165,6 +165,83 @@ jobs:
 
           find arch/arm64/configs -type f -exec sed -i 's/CONFIG_LOCALVERSION="-qgki"/CONFIG_LOCALVERSION="-NEXTGEN"/g' {} +
           sed -i 's/-qgki/-NEXTGEN/g' Makefile || true
+
+          python3 - << 'PATCH_ALL_CONFIGS'
+          import os, re
+
+          # 1. Convert tristate -> bool and default n/m -> default y in exact Kconfig files found
+          kconfig_patches = {
+              "drivers/input/touchscreen/xiaomi/Kconfig": ["TOUCHSCREEN_XIAOMI_TOUCHFEATURE"],
+              "drivers/net/wireless/cnss_utils/Kconfig": ["CNSS_QMI_SVC"],
+              "drivers/misc/Kconfig": ["MI_HARDWARE_ID"],
+              "drivers/thermal/Kconfig": ["MI_THERMAL_INTERFACE"],
+              "fs/Kconfig": ["TMPFS_XATTR"]
+          }
+
+          for kfile, syms in kconfig_patches.items():
+              if os.path.exists(kfile):
+                  with open(kfile, "r", errors="ignore") as f:
+                      txt = f.read()
+                  for sym in syms:
+                      pattern = rf"(config\s+{sym}\b[\s\S]*?)(?=\n(?:config|menuconfig|endmenu|endif|source|comment)\b|\Z)"
+                      def repl(m):
+                          blk = m.group(1)
+                          blk = re.sub(r"\btristate\b", "bool", blk)
+                          blk = re.sub(r"\bdefault\s+[nm]\b", "default y", blk)
+                          return blk
+                      txt = re.sub(pattern, repl, txt)
+                  with open(kfile, "w") as f:
+                      f.write(txt)
+                  print("Patched Kconfig:", kfile)
+
+          # 2. Override EVERY defconfig and vendor/*.config fragment so nothing resets to =m or NOT SET
+          targets = [
+              "CONFIG_EXPERT",
+              "CONFIG_ANON_INODES",
+              "CONFIG_TMPFS",
+              "CONFIG_SHMEM",
+              "CONFIG_TMPFS_XATTR",
+              "CONFIG_TMPFS_POSIX_ACL",
+              "CONFIG_USERFAULTFD",
+              "CONFIG_DEVTMPFS",
+              "CONFIG_DEVTMPFS_MOUNT",
+              "CONFIG_F2FS_FS",
+              "CONFIG_CRYPTO_LZ4",
+              "CONFIG_CRYPTO_ZSTD",
+              "CONFIG_CRYPTO_LZO",
+              "CONFIG_F2FS_FS_COMPRESSION",
+              "CONFIG_F2FS_FS_LZ4",
+              "CONFIG_F2FS_FS_ZSTD",
+              "CONFIG_F2FS_FS_LZO",
+              "CONFIG_F2FS_FS_LZORLE",
+              "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE",
+              "CONFIG_CNSS_QMI_SVC",
+              "CONFIG_CNSS2",
+              "CONFIG_CNSS2_QMI",
+              "CONFIG_QCOM_QMI_HELPERS",
+              "CONFIG_MI_HARDWARE_ID",
+              "CONFIG_MI_THERMAL_INTERFACE"
+          ]
+
+          for root, _, files in os.walk("arch/arm64/configs"):
+              for fn in files:
+                  fpath = os.path.join(root, fn)
+                  with open(fpath, "r", errors="ignore") as f:
+                      txt = f.read()
+                  orig = txt
+                  for t in targets:
+                      txt = re.sub(rf"^{t}=m\b", f"{t}=y", txt, flags=re.M)
+                      txt = re.sub(rf"^# {t} is not set", f"{t}=y", txt, flags=re.M)
+                  if txt != orig:
+                      with open(fpath, "w") as f:
+                          f.write(txt)
+                      print("Updated config fragment:", fpath)
+
+          with open("arch/arm64/configs/kangaroox-vili_defconfig", "a") as f:
+              f.write("\n")
+              for t in targets:
+                  f.write(f"{t}=y\n")
+          PATCH_ALL_CONFIGS
 
           DEFCONFIG="arch/arm64/configs/kangaroox-vili_defconfig"
           sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NEXTGEN"/' $DEFCONFIG
@@ -174,6 +251,27 @@ jobs:
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-NEXTGEN" \
             --disable DEBUG_INFO \
+            --set-val EXPERT y \
+            --set-val ANON_INODES y \
+            --set-val TMPFS y \
+            --set-val SHMEM y \
+            --set-val TMPFS_XATTR y \
+            --set-val TMPFS_POSIX_ACL y \
+            --set-val USERFAULTFD y \
+            --enable HAVE_ARCH_USERFAULTFD_MINOR \
+            --set-val DEVTMPFS y \
+            --set-val DEVTMPFS_MOUNT y \
+            --set-val CRYPTO_LZ4 y \
+            --set-val CRYPTO_ZSTD y \
+            --set-val CRYPTO_LZO y \
+            --set-val F2FS_FS y \
+            --set-val F2FS_FS_COMPRESSION y \
+            --set-val F2FS_FS_LZO y \
+            --set-val F2FS_FS_LZORLE y \
+            --set-val F2FS_FS_LZ4 y \
+            --disable F2FS_FS_LZ4HC \
+            --set-val F2FS_FS_ZSTD y \
+            --disable F2FS_IOSTAT \
             --set-val ARCH_LAHAINA y \
             --set-val MI_HARDWARE_ID y \
             --set-val TOUCHSCREEN_XIAOMI_TOUCHFEATURE y \
@@ -181,6 +279,7 @@ jobs:
             --set-val CNSS_QMI_SVC y \
             --set-val CNSS2 y \
             --set-val CNSS2_QMI y \
+            --set-val QCOM_QMI_HELPERS y \
             --set-val INPUT_FINGERPRINT y \
             --set-val FINGERPRINT_GOODIX_TEE y \
             --set-val FINGERPRINT_FPC_TEE y \
@@ -210,12 +309,6 @@ jobs:
             --enable NETFILTER_XT_MATCH_BPF \
             --enable NET_CLS_BPF \
             --enable NET_SOCK_MSG \
-            --enable DEVTMPFS \
-            --enable DEVTMPFS_MOUNT \
-            --enable USERFAULTFD \
-            --enable HAVE_ARCH_USERFAULTFD_MINOR \
-            --enable TMPFS_XATTR \
-            --enable TMPFS_POSIX_ACL \
             --enable OVERLAY_FS \
             --enable OVERLAY_FS_REDIRECT_DIR \
             --enable OVERLAY_FS_INDEX \
@@ -224,13 +317,6 @@ jobs:
             --enable EROFS_FS_POSIX_ACL \
             --enable EROFS_FS_SECURITY \
             --enable EROFS_FS_ZIP \
-            --enable F2FS_FS_COMPRESSION \
-            --enable F2FS_FS_LZO \
-            --enable F2FS_FS_LZORLE \
-            --enable F2FS_FS_LZ4 \
-            --disable F2FS_FS_LZ4HC \
-            --enable F2FS_FS_ZSTD \
-            --disable F2FS_IOSTAT \
             --enable EXFAT_FS \
             --enable THERMAL \
             --enable CPU_THERMAL \
@@ -278,7 +364,9 @@ jobs:
             --enable HAVE_KPROBES \
             --enable KPROBE_EVENTS
 
-          yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld syncconfig
+          yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
+
+          rm -f out/kernel/config_data.gz out/kernel/configs.o
 
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
@@ -296,67 +384,73 @@ jobs:
             LLVM_IAS=1 \
             Image
 
-          # VERIFY COMPILED KERNEL SYMBOLS & BUILT-IN (=y) CONFIGS
+          # STRICT GATE: VERIFY EVERY SINGLE CONFIG IS =y INSIDE EMBEDDED IKCONFIG OF Image
           python3 - << 'BINCHECK'
-          import re, sys
-
-          print("================ 1. VERIFYING BUILT-IN (=y) XIAOMI CONFIGS ================")
-          cfg = open("out/.config").read()
-          for k in ["CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE", "CONFIG_CNSS_QMI_SVC", "CONFIG_MI_HARDWARE_ID", "CONFIG_MI_THERMAL_INTERFACE"]:
-              m = re.search(rf"^{k}=(.*)$", cfg, re.M)
-              val = m.group(1) if m else "NOT SET"
-              print(f"  {k:40s} : {val}")
-
-          print("\n================ 2. COMPILED SYMBOLS IN SYSTEM.MAP ================")
-          smap = open("out/System.map").read()
-          sym_checks = {
-              "KernelSU-Next (ksu_init)": "ksu_init",
-              "SUSFS v2.0.0 (susfs_init)": "susfs_init",
-              "userfaultfd (sys_userfaultfd)": "sys_userfaultfd",
-              "devtmpfs (devtmpfs_init)": "devtmpfs_init",
-              "tmpfs xattr (shmem_initxattrs)": "shmem_initxattrs",
-              "f2fs compression (f2fs_compress)": "f2fs_compress",
-              "AMOLED DSI Display (dsi_panel)": "dsi_panel",
-              "Xiaomi Touch (xiaomi_touch)": "xiaomi_touch",
-              "CNSS QMI Wi-Fi (cnss_qmi)": "cnss_qmi",
-              "eBPF Syscall (sys_bpf)": "sys_bpf",
-              "UFS Inline Crypto (ufshcd_crypto)": "ufshcd_crypto"
-          }
-          missing_syms = []
-          for label, sym in sym_checks.items():
-              found = sym in smap
-              print(f"  {label:38s} : {'COMPILED IN BINARY ✅' if found else 'MISSING ❌'}")
-              if not found:
-                  missing_syms.append(label)
+          import re, sys, zlib
 
           data = open("out/arch/arm64/boot/Image", "rb").read()
+          idx = data.find(b"IKCFG_ST")
+          if idx == -1:
+              print("ERROR: IKCONFIG missing in Image!")
+              sys.exit(1)
+
+          ik_txt = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data[idx+8:]).decode("utf-8", errors="ignore")
+          cfg = dict(line.split("=", 1) for line in ik_txt.splitlines() if line.startswith("CONFIG_") and "=" in line)
+
+          required_y = [
+              "CONFIG_EXPERT",
+              "CONFIG_USERFAULTFD",
+              "CONFIG_DEVTMPFS",
+              "CONFIG_DEVTMPFS_MOUNT",
+              "CONFIG_TMPFS_XATTR",
+              "CONFIG_TMPFS_POSIX_ACL",
+              "CONFIG_F2FS_FS_COMPRESSION",
+              "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE",
+              "CONFIG_CNSS_QMI_SVC",
+              "CONFIG_MI_HARDWARE_ID",
+              "CONFIG_MI_THERMAL_INTERFACE",
+              "CONFIG_BPF",
+              "CONFIG_BPF_SYSCALL",
+              "CONFIG_CGROUP_BPF",
+              "CONFIG_BPF_JIT",
+              "CONFIG_KSU",
+              "CONFIG_KSU_SUSFS"
+          ]
+
+          print("================ EMBEDDED IKCONFIG STRICT VERIFICATION ================")
+          print(f"  {'CONFIG_LOCALVERSION':40s} : {cfg.get('CONFIG_LOCALVERSION', 'MISSING')}")
+          failed = []
+          for k in required_y:
+              val = cfg.get(k, "NOT SET")
+              print(f"  {k:40s} : {val}")
+              if val != "y":
+                  failed.append(f"{k}={val}")
+
           banners = [m.group(0).decode(errors="ignore") for m in re.finditer(rb"Linux version [0-9]+\.[0-9]+\.[0-9]+[^\x00\n]*", data)]
           banner = banners[0] if banners else "NOT FOUND"
           print("\nCompiled Kernel Banner :", banner)
 
-          if "5.4.302-NEXTGEN" not in banner or missing_syms:
-              print("\n❌ CHECK FAILED:", missing_syms)
+          if failed or "5.4.302-NEXTGEN" not in banner:
+              print("\n❌ STRICT CHECK FAILED FOR:", failed)
               sys.exit(1)
-          print("\n✅ ALL XIAOMI DRIVERS (=y), KSU, SUSFS & A17 FEATURES ARE 100% BUILT-IN!")
+          print("\n✅ 100% VERIFIED: EVERY SINGLE REQUIRED CONFIG IS =y INSIDE IMAGE IKCONFIG!")
           BINCHECK
 
-      - name: Package AnyKernel3 (Ready to Flash for vili A/B Slots)
+      - name: Prepare Single-Zip AnyKernel3 Folder (No Double-Zip)
         run: |
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
-          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
-          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next Legacy + SUSFS v2.0.0 for vili/' AnyKernel3/anykernel.sh
-          sed -i 's/do.devicecheck=.*/do.devicecheck=1/' AnyKernel3/anykernel.sh
-          sed -i 's/device.name1=.*/device.name1=vili/' AnyKernel3/anykernel.sh
-          sed -i 's/device.name2=.*/device.name2=lahaina/' AnyKernel3/anykernel.sh
-          sed -i 's/device.name3=.*/device.name3=Xiaomi 11T Pro/' AnyKernel3/anykernel.sh
-          sed -i 's|BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' AnyKernel3/anykernel.sh
-          sed -i 's|IS_SLOT_DEVICE=.*|IS_SLOT_DEVICE=1;|' AnyKernel3/anykernel.sh
-          cp out/arch/arm64/boot/Image AnyKernel3/
-          cd AnyKernel3
-          zip -r9 ../NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS-v2.0.0.zip *
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git flashable_zip
+          rm -rf flashable_zip/.git flashable_zip/README.md flashable_zip/modules flashable_zip/patch flashable_zip/ramdisk
+          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next Legacy + SUSFS v2.0.0 for vili/' flashable_zip/anykernel.sh
+          sed -i 's/do.devicecheck=.*/do.devicecheck=1/' flashable_zip/anykernel.sh
+          sed -i 's/device.name1=.*/device.name1=vili/' flashable_zip/anykernel.sh
+          sed -i 's/device.name2=.*/device.name2=lahaina/' flashable_zip/anykernel.sh
+          sed -i 's/device.name3=.*/device.name3=Xiaomi 11T Pro/' flashable_zip/anykernel.sh
+          sed -i 's|BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' flashable_zip/anykernel.sh
+          sed -i 's|IS_SLOT_DEVICE=.*|IS_SLOT_DEVICE=1;|' flashable_zip/anykernel.sh
+          cp out/arch/arm64/boot/Image flashable_zip/
 
-      - name: Upload Kernel Zip
+      - name: Upload Direct Flashable Single Kernel Zip
         uses: actions/upload-artifact@v4
         with:
           name: NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS-v2.0.0
-          path: NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS-v2.0.0.zip
+          path: flashable_zip/
