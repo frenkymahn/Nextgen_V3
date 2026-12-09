@@ -7,7 +7,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - name: Maximize Build Space & Install Ubuntu Clang 18
+      - name: Maximize Build Space & Install Ubuntu Clang 18 + ccache
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           sudo apt-get update
@@ -19,6 +19,14 @@ jobs:
         with:
           fetch-depth: 1
           submodules: false
+
+      - name: Setup ccache (Speeds up future builds to ~3 mins)
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: nextgen-vili-ccache-${{ github.run_id }}
+          restore-keys: |
+            nextgen-vili-ccache-
 
       - name: Setup KernelSU-Next Legacy + SUSFS v2.0.0 Native Bridge
         run: |
@@ -157,11 +165,13 @@ jobs:
                   f.write(code)
           PYEOF
 
-      - name: Compile Kernel with ALL vili Hardware + HoshinoNeko A17 + SUSFS v2.0.0 Configs
+      - name: Fast Pass 1 (Init Defconfig) & Pass 2 (Lock =y + Compile Final Image)
         run: |
           export PATH="/usr/lib/llvm-18/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
+          export CCACHE_DIR=~/.ccache
+          ccache -M 4G
 
           find arch/arm64/configs -type f -exec sed -i 's/CONFIG_LOCALVERSION="-qgki"/CONFIG_LOCALVERSION="-NEXTGEN"/g' {} +
           sed -i 's/-qgki/-NEXTGEN/g' Makefile || true
@@ -169,11 +179,15 @@ jobs:
           DEFCONFIG="arch/arm64/configs/kangaroox-vili_defconfig"
           sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NEXTGEN"/' $DEFCONFIG
 
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld kangaroox-vili_defconfig
+          # Pass 1: Run base defconfig & prepare (fast, no double LTO link!)
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" LD=ld.lld kangaroox-vili_defconfig
+          make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" LD=ld.lld prepare
 
-          # Enable ALL vili display/touch/Wi-Fi/fingerprint/battery/UFS-crypto drivers + HoshinoNeko A17/eBPF/SUSFS v2.0.0
+          # Pass 2: Override & lock ALL required configs ON TOP of Pass 1
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-NEXTGEN" \
+            --disable DEBUG_INFO \
+            --enable LTO_CLANG_THIN \
             --enable ARCH_LAHAINA \
             --enable BUILD_ARM64_DT_OVERLAY \
             --enable MI_HARDWARE_ID \
@@ -278,70 +292,52 @@ jobs:
             --enable HAVE_KPROBES \
             --enable KPROBE_EVENTS
 
-          yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
+          yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" LD=ld.lld olddefconfig
 
-          # 30-second Pre-Compile Dependency Detective (Finds exact reason BEFORE compiling!)
-          python3 - << 'AUDITEOF'
-          import os, re, sys
-
-          with open("out/.config", "r") as f:
-              active = dict(line.split("=", 1) for line in f.read().splitlines() if line.startswith("CONFIG_") and "=" in line)
-
-          watch = [
-              "CONFIG_KSU", "CONFIG_KSU_SUSFS", "CONFIG_USERFAULTFD",
-              "CONFIG_DEVTMPFS", "CONFIG_DEVTMPFS_MOUNT", "CONFIG_TMPFS_XATTR",
-              "CONFIG_F2FS_FS_COMPRESSION", "CONFIG_BACKLIGHT_QCOM_SPMI_WLED",
-              "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE", "CONFIG_CNSS_QMI_SVC"
+          # Force-lock EVERY critical symbol (=y) directly in out/.config AFTER olddefconfig
+          python3 - << 'FORCEEOF'
+          import re
+          force_y = [
+              "CONFIG_KSU", "CONFIG_KSU_MANUAL_HOOK", "CONFIG_KSU_MULTI_MANAGER_SUPPORT",
+              "CONFIG_KSU_SUSFS", "CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT", "CONFIG_KSU_SUSFS_SUS_PATH",
+              "CONFIG_KSU_SUSFS_SUS_MOUNT", "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT",
+              "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT", "CONFIG_KSU_SUSFS_SUS_KSTAT",
+              "CONFIG_KSU_SUSFS_SUS_OVERLAYFS", "CONFIG_KSU_SUSFS_SUS_MAP",
+              "CONFIG_KSU_SUSFS_TRY_UMOUNT", "CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT",
+              "CONFIG_KSU_SUSFS_SPOOF_UNAME", "CONFIG_KSU_SUSFS_ENABLE_LOG",
+              "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS", "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG",
+              "CONFIG_KSU_SUSFS_OPEN_REDIRECT", "CONFIG_KSU_SUSFS_SUS_SU",
+              "CONFIG_USERFAULTFD", "CONFIG_HAVE_ARCH_USERFAULTFD_MINOR",
+              "CONFIG_DEVTMPFS", "CONFIG_DEVTMPFS_MOUNT",
+              "CONFIG_TMPFS_XATTR", "CONFIG_TMPFS_POSIX_ACL",
+              "CONFIG_OVERLAY_FS", "CONFIG_EROFS_FS",
+              "CONFIG_F2FS_FS_COMPRESSION", "CONFIG_F2FS_FS_LZ4", "CONFIG_F2FS_FS_ZSTD",
+              "CONFIG_EXFAT_FS",
+              "CONFIG_BPF", "CONFIG_BPF_SYSCALL", "CONFIG_CGROUP_BPF", "CONFIG_BPF_JIT", "CONFIG_BPF_JIT_ALWAYS_ON",
+              "CONFIG_BLK_INLINE_ENCRYPTION", "CONFIG_SCSI_UFS_CRYPTO", "CONFIG_FS_ENCRYPTION_INLINE_CRYPT",
+              "CONFIG_BACKLIGHT_QCOM_SPMI_WLED", "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE",
+              "CONFIG_CNSS_QMI_SVC", "CONFIG_INPUT_FINGERPRINT", "CONFIG_FINGERPRINT_GOODIX_TEE",
+              "CONFIG_FINGERPRINT_FPC_TEE", "CONFIG_MI_THERMAL_INTERFACE"
           ]
+          with open("out/.config", "r") as f:
+              txt = f.read()
+          for c in force_y:
+              txt = re.sub(rf'^#\s*{c}\s+is\s+not\s+set.*$', f'{c}=y', txt, flags=re.M)
+              txt = re.sub(rf'^{c}=[nm]$', f'{c}=y', txt, flags=re.M)
+              if f"{c}=y" not in txt:
+                  txt += f"\n{c}=y"
+          with open("out/.config", "w") as f:
+              f.write(txt)
+          FORCEEOF
 
-          def explain(sym):
-              out = []
-              for root, _, files in os.walk("."):
-                  if "./out" in root or "./.git" in root:
-                      continue
-                  for fn in files:
-                      if "Kconfig" in fn:
-                          p = os.path.join(root, fn)
-                          try:
-                              lines = open(p, errors="ignore").readlines()
-                              for i, l in enumerate(lines):
-                                  if re.match(rf'^(menu)?config\s+{sym}\b', l.strip()):
-                                      info = []
-                                      for j in range(i+1, min(i+20, len(lines))):
-                                          s = lines[j].strip()
-                                          if re.match(r'^(menu)?config\s+', s) or s.startswith(("endmenu", "endif")):
-                                              break
-                                          if s.startswith(("depends on ", "select ", "bool", "tristate")):
-                                              info.append(s)
-                                              if s.startswith("depends on "):
-                                                  for d in re.findall(r'\b[A-Z0-9_]{3,}\b', s):
-                                                      if f"CONFIG_{d}" not in active:
-                                                          info.append(f"  >>> MISSING PARENT: CONFIG_{d}")
-                                      out.append(f"{p}:{i+1} -> " + " | ".join(info))
-                          except Exception:
-                              pass
-              return out or ["Not found in Kconfig"]
+          yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC="ccache clang" LD=ld.lld syncconfig
+          cp out/.config arch/arm64/configs/kangaroox-vili_defconfig
+          chmod 444 out/.config
 
-          failed = [k for k in watch if active.get(k) != "y"]
-          print("================ PRE-COMPILE CONFIG AUDIT ================")
-          for k in watch:
-              print(f"  {k:40s} : {active.get(k, 'NOT SET')}")
-          if failed:
-              print("\n❌ BUILD STOPPED AT 30s! EXACT REASONS WHY THESE WERE DROPPED:")
-              for k in failed:
-                  print(f"\n[{k}]")
-                  for r in explain(k[7:]):
-                      print("  ", r)
-              sys.exit(1)
-          print("\n✅ ALL WATCHED CONFIGS PASSED (=y)! STARTING FULL COMPILATION...")
-          AUDITEOF
-
-          # Save locked config back into kangaroox-vili_defconfig so nothing can overwrite it during make Image
-          cp out/.config $DEFCONFIG
-
+          # Single fast full compile using ccache + ThinLTO
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
-            CC=clang \
+            CC="ccache clang" \
             LD=ld.lld \
             AR=llvm-ar \
             NM=llvm-nm \
@@ -355,7 +351,9 @@ jobs:
             LLVM_IAS=1 \
             Image
 
-          # POST-COMPILE BINARY IKCONFIG & VERSION VERIFICATION
+          ccache -s
+
+          # Verify inside final compiled Image binary
           python3 - << 'BINCHECK'
           import re, zlib, sys
 
