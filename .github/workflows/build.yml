@@ -20,15 +20,15 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      - name: Setup KernelSU-Next Legacy + SUSFS v2.0.0 Native Bridge
+      - name: Setup KernelSU-Next + SUSFS v2.0.0 Native Bridge
         run: |
           git rm -rf KernelSU || rm -rf KernelSU
           rm -rf drivers/kernelsu
           git clone https://github.com/KernelSU-Next/KernelSU-Next.git
           cd KernelSU-Next
           git fetch --all --tags
-          git checkout legacy_susfs || git checkout legacy
-          sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild
+          git checkout legacy_susfs || git checkout legacy || git checkout main
+          sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild || true
           cd ..
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
           if ! grep -q "kernelsu" drivers/Makefile; then
@@ -55,6 +55,29 @@ jobs:
           if ! grep -q "susfs.o" fs/Makefile; then
             echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
           fi
+
+          # Ensure KSU & KSU_SUSFS Kconfig options cannot be disabled by olddefconfig
+          python3 - << 'KSU_KCFG'
+          import re
+
+          kcfg_path = "KernelSU-Next/kernel/Kconfig"
+          with open(kcfg_path, "r") as f:
+              ktxt = f.read()
+
+          # Convert tristate -> bool and default n -> default y inside KernelSU Kconfig
+          ktxt = re.sub(r"\btristate\b", "bool", ktxt)
+          ktxt = re.sub(r"\bdefault\s+n\b", "default y", ktxt)
+
+          if "config KSU_SUSFS" not in ktxt:
+              ktxt += """
+          config KSU_SUSFS
+          \tbool "KernelSU SUSFS support"
+          \tdepends on KSU
+          \tdefault y
+          """
+          with open(kcfg_path, "w") as f:
+              f.write(ktxt)
+          KSU_KCFG
 
           python3 - << 'PYEOF'
           import re, os
@@ -169,7 +192,6 @@ jobs:
           python3 - << 'PATCH_ALL_CONFIGS'
           import os, re
 
-          # 1. Convert tristate -> bool and default n/m -> default y in exact Kconfig files found
           kconfig_patches = {
               "drivers/input/touchscreen/xiaomi/Kconfig": ["TOUCHSCREEN_XIAOMI_TOUCHFEATURE"],
               "drivers/net/wireless/cnss_utils/Kconfig": ["CNSS_QMI_SVC"],
@@ -192,9 +214,7 @@ jobs:
                       txt = re.sub(pattern, repl, txt)
                   with open(kfile, "w") as f:
                       f.write(txt)
-                  print("Patched Kconfig:", kfile)
 
-          # 2. Override EVERY defconfig and vendor/*.config fragment so nothing resets to =m or NOT SET
           targets = [
               "CONFIG_EXPERT",
               "CONFIG_ANON_INODES",
@@ -204,7 +224,6 @@ jobs:
               "CONFIG_TMPFS_POSIX_ACL",
               "CONFIG_USERFAULTFD",
               "CONFIG_DEVTMPFS",
-              "CONFIG_DEVTMPFS_MOUNT",
               "CONFIG_F2FS_FS",
               "CONFIG_CRYPTO_LZ4",
               "CONFIG_CRYPTO_ZSTD",
@@ -220,7 +239,9 @@ jobs:
               "CONFIG_CNSS2_QMI",
               "CONFIG_QCOM_QMI_HELPERS",
               "CONFIG_MI_HARDWARE_ID",
-              "CONFIG_MI_THERMAL_INTERFACE"
+              "CONFIG_MI_THERMAL_INTERFACE",
+              "CONFIG_KSU",
+              "CONFIG_KSU_SUSFS"
           ]
 
           for root, _, files in os.walk("arch/arm64/configs"):
@@ -235,7 +256,6 @@ jobs:
                   if txt != orig:
                       with open(fpath, "w") as f:
                           f.write(txt)
-                      print("Updated config fragment:", fpath)
 
           with open("arch/arm64/configs/kangaroox-vili_defconfig", "a") as f:
               f.write("\n")
@@ -260,7 +280,6 @@ jobs:
             --set-val USERFAULTFD y \
             --enable HAVE_ARCH_USERFAULTFD_MINOR \
             --set-val DEVTMPFS y \
-            --set-val DEVTMPFS_MOUNT y \
             --set-val CRYPTO_LZ4 y \
             --set-val CRYPTO_ZSTD y \
             --set-val CRYPTO_LZO y \
@@ -401,7 +420,6 @@ jobs:
               "CONFIG_EXPERT",
               "CONFIG_USERFAULTFD",
               "CONFIG_DEVTMPFS",
-              "CONFIG_DEVTMPFS_MOUNT",
               "CONFIG_TMPFS_XATTR",
               "CONFIG_TMPFS_POSIX_ACL",
               "CONFIG_F2FS_FS_COMPRESSION",
