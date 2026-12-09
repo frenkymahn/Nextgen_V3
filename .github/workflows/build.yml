@@ -227,7 +227,7 @@ jobs:
             --enable F2FS_FS_LZ4 \
             --disable F2FS_FS_LZ4HC \
             --enable F2FS_FS_ZSTD \
-            --enable F2FS_IOSTAT \
+            --disable F2FS_IOSTAT \
             --enable EXFAT_FS \
             --enable THERMAL \
             --enable CPU_THERMAL \
