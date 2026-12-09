@@ -167,7 +167,7 @@ jobs:
 
           make O=out ARCH=arm64 kangaroox-vili_defconfig
 
-          # Enable ALL vili display/touch/Wi-Fi/fingerprint/battery drivers + BLK_INLINE_ENCRYPTION + HoshinoNeko A17/eBPF/SUSFS v2.0.0
+          # Enable ALL vili display/touch/Wi-Fi/fingerprint/battery/UFS-crypto drivers + HoshinoNeko A17/eBPF/SUSFS v2.0.0
           ./scripts/config --file out/.config \
             --enable ARCH_LAHAINA \
             --enable MACH_XIAOMI_LAHAINA \
@@ -189,9 +189,8 @@ jobs:
             --enable SLIMBUS_MSM_NGD \
             --enable BLK_INLINE_ENCRYPTION \
             --enable BLK_INLINE_ENCRYPTION_FALLBACK \
-            --enable MMC_CQHCI_CRYPTO \
-            --enable MMC_CQHCI_CRYPTO_QTI \
-            --enable MMC_CRYPTO \
+            --enable SCSI_UFS_CRYPTO \
+            --enable SCSI_UFS_QCOM \
             --enable CRYPTO_SKCIPHER \
             --enable CRYPTO_SKCIPHER2 \
             --enable CRYPTO_LIB_BLAKE2S_GENERIC \
@@ -294,7 +293,7 @@ jobs:
               "BACKLIGHT_QCOM_SPMI_WLED", "TOUCHSCREEN_XIAOMI_TOUCHFEATURE",
               "INPUT_FINGERPRINT", "FINGERPRINT_GOODIX_TEE", "FINGERPRINT_FPC_TEE",
               "MI_THERMAL_INTERFACE", "CNSS_QMI_SVC",
-              "BLK_INLINE_ENCRYPTION", "MMC_CQHCI_CRYPTO",
+              "BLK_INLINE_ENCRYPTION", "SCSI_UFS_CRYPTO",
               "BPF", "BPF_SYSCALL", "CGROUP_BPF", "BPF_JIT", "BPF_JIT_ALWAYS_ON",
               "DEVTMPFS", "DEVTMPFS_MOUNT", "USERFAULTFD", "TMPFS_XATTR",
               "OVERLAY_FS", "EROFS_FS", "F2FS_FS_COMPRESSION", "EXFAT_FS",
