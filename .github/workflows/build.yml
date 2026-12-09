@@ -165,7 +165,7 @@ jobs:
           DEFCONFIG="arch/arm64/configs/kangaroox-vili_defconfig"
           sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NEXTGEN"/' $DEFCONFIG
 
-          make O=out ARCH=arm64 kangaroox-vili_defconfig
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld kangaroox-vili_defconfig
 
           # Enable ALL vili display/touch/Wi-Fi/fingerprint/battery/UFS-crypto drivers + HoshinoNeko A17/eBPF/SUSFS v2.0.0
           ./scripts/config --file out/.config \
@@ -191,6 +191,8 @@ jobs:
             --enable BLK_INLINE_ENCRYPTION_FALLBACK \
             --enable SCSI_UFS_CRYPTO \
             --enable SCSI_UFS_QCOM \
+            --enable FS_ENCRYPTION \
+            --enable FS_ENCRYPTION_INLINE_CRYPT \
             --enable CRYPTO_SKCIPHER \
             --enable CRYPTO_SKCIPHER2 \
             --enable CRYPTO_LIB_BLAKE2S_GENERIC \
@@ -223,7 +225,7 @@ jobs:
             --enable F2FS_FS_LZO \
             --enable F2FS_FS_LZORLE \
             --enable F2FS_FS_LZ4 \
-            --enable F2FS_FS_LZ4HC \
+            --disable F2FS_FS_LZ4HC \
             --enable F2FS_FS_ZSTD \
             --enable F2FS_IOSTAT \
             --enable EXFAT_FS \
@@ -273,7 +275,7 @@ jobs:
             --enable HAVE_KPROBES \
             --enable KPROBE_EVENTS
 
-          yes "" | make O=out ARCH=arm64 olddefconfig
+          yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
 
           # Detailed Config Audit: Check EVERY required symbol & explain exact Kconfig dependency if dropped
           python3 - << 'AUDITEOF'
@@ -293,7 +295,7 @@ jobs:
               "BACKLIGHT_QCOM_SPMI_WLED", "TOUCHSCREEN_XIAOMI_TOUCHFEATURE",
               "INPUT_FINGERPRINT", "FINGERPRINT_GOODIX_TEE", "FINGERPRINT_FPC_TEE",
               "MI_THERMAL_INTERFACE", "CNSS_QMI_SVC",
-              "BLK_INLINE_ENCRYPTION", "SCSI_UFS_CRYPTO",
+              "BLK_INLINE_ENCRYPTION", "SCSI_UFS_CRYPTO", "FS_ENCRYPTION_INLINE_CRYPT",
               "BPF", "BPF_SYSCALL", "CGROUP_BPF", "BPF_JIT", "BPF_JIT_ALWAYS_ON",
               "DEVTMPFS", "DEVTMPFS_MOUNT", "USERFAULTFD", "TMPFS_XATTR",
               "OVERLAY_FS", "EROFS_FS", "F2FS_FS_COMPRESSION", "EXFAT_FS",
