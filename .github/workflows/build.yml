@@ -163,9 +163,6 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
 
-          # Check & prevent any -qgki override in Makefile or defconfigs
-          echo "Checking where -qgki comes from:"
-          grep -rn "\-qgki" Makefile arch/arm64/ || true
           find arch/arm64/configs -type f -exec sed -i 's/CONFIG_LOCALVERSION="-qgki"/CONFIG_LOCALVERSION="-NEXTGEN"/g' {} +
           sed -i 's/-qgki/-NEXTGEN/g' Makefile || true
 
@@ -283,7 +280,63 @@ jobs:
 
           yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
 
-          # Save locked config back into kangaroox-vili_defconfig so nothing can ever overwrite it during make Image
+          # 30-second Pre-Compile Dependency Detective (Finds exact reason BEFORE compiling!)
+          python3 - << 'AUDITEOF'
+          import os, re, sys
+
+          with open("out/.config", "r") as f:
+              active = dict(line.split("=", 1) for line in f.read().splitlines() if line.startswith("CONFIG_") and "=" in line)
+
+          watch = [
+              "CONFIG_KSU", "CONFIG_KSU_SUSFS", "CONFIG_USERFAULTFD",
+              "CONFIG_DEVTMPFS", "CONFIG_DEVTMPFS_MOUNT", "CONFIG_TMPFS_XATTR",
+              "CONFIG_F2FS_FS_COMPRESSION", "CONFIG_BACKLIGHT_QCOM_SPMI_WLED",
+              "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE", "CONFIG_CNSS_QMI_SVC"
+          ]
+
+          def explain(sym):
+              out = []
+              for root, _, files in os.walk("."):
+                  if "./out" in root or "./.git" in root:
+                      continue
+                  for fn in files:
+                      if "Kconfig" in fn:
+                          p = os.path.join(root, fn)
+                          try:
+                              lines = open(p, errors="ignore").readlines()
+                              for i, l in enumerate(lines):
+                                  if re.match(rf'^(menu)?config\s+{sym}\b', l.strip()):
+                                      info = []
+                                      for j in range(i+1, min(i+20, len(lines))):
+                                          s = lines[j].strip()
+                                          if re.match(r'^(menu)?config\s+', s) or s.startswith(("endmenu", "endif")):
+                                              break
+                                          if s.startswith(("depends on ", "select ", "bool", "tristate")):
+                                              info.append(s)
+                                              if s.startswith("depends on "):
+                                                  for d in re.findall(r'\b[A-Z0-9_]{3,}\b', s):
+                                                      if f"CONFIG_{d}" not in active:
+                                                          info.append(f"  >>> MISSING PARENT: CONFIG_{d}")
+                                      out.append(f"{p}:{i+1} -> " + " | ".join(info))
+                          except Exception:
+                              pass
+              return out or ["Not found in Kconfig"]
+
+          failed = [k for k in watch if active.get(k) != "y"]
+          print("================ PRE-COMPILE CONFIG AUDIT ================")
+          for k in watch:
+              print(f"  {k:40s} : {active.get(k, 'NOT SET')}")
+          if failed:
+              print("\n❌ BUILD STOPPED AT 30s! EXACT REASONS WHY THESE WERE DROPPED:")
+              for k in failed:
+                  print(f"\n[{k}]")
+                  for r in explain(k[7:]):
+                      print("  ", r)
+              sys.exit(1)
+          print("\n✅ ALL WATCHED CONFIGS PASSED (=y)! STARTING FULL COMPILATION...")
+          AUDITEOF
+
+          # Save locked config back into kangaroox-vili_defconfig so nothing can overwrite it during make Image
           cp out/.config $DEFCONFIG
 
           make -j$(nproc --all) O=out \
@@ -302,19 +355,23 @@ jobs:
             LLVM_IAS=1 \
             Image
 
-          # POST-COMPILE BINARY IKCONFIG VERIFICATION (Checks the ACTUAL compiled Image!)
+          # POST-COMPILE BINARY IKCONFIG & VERSION VERIFICATION
           python3 - << 'BINCHECK'
-          import zlib, sys
+          import re, zlib, sys
 
           with open("out/arch/arm64/boot/Image", "rb") as f:
               data = f.read()
+
+          banners = [m.group(0).decode(errors="ignore") for m in re.finditer(rb"Linux version [0-9]+\.[0-9]+\.[0-9]+[^\x00\n]*", data)]
+          banner = banners[0] if banners else "NOT FOUND"
+          print("================ FINAL COMPILED IMAGE CHECK ================")
+          print("Compiled Kernel Banner :", banner)
 
           idx = data.find(b"IKCFG_ST")
           raw = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data[idx+8:]).decode("utf-8", errors="ignore")
           cfg = dict(line.split("=", 1) for line in raw.splitlines() if line.startswith("CONFIG_") and "=" in line)
 
-          print("================ FINAL COMPILED IMAGE IKCONFIG CHECK ================")
-          print("CONFIG_LOCALVERSION :", cfg.get("CONFIG_LOCALVERSION"))
+          print("CONFIG_LOCALVERSION    :", cfg.get("CONFIG_LOCALVERSION"))
           must_be_y = [
               "CONFIG_KSU", "CONFIG_KSU_SUSFS", "CONFIG_USERFAULTFD",
               "CONFIG_DEVTMPFS", "CONFIG_DEVTMPFS_MOUNT", "CONFIG_OVERLAY_FS",
@@ -332,10 +389,10 @@ jobs:
               if v != "y":
                   bad.append(k)
 
-          if cfg.get("CONFIG_LOCALVERSION") != '"-NEXTGEN"' or bad:
-              print("\n❌ FINAL IMAGE CHECK FAILED! Missing in Image:", bad)
+          if "5.4.302" not in banner or cfg.get("CONFIG_LOCALVERSION") != '"-NEXTGEN"' or bad:
+              print("\n❌ FINAL IMAGE CHECK FAILED! Banner:", banner, "| Missing:", bad)
               sys.exit(1)
-          print("\n✅ 100% VERIFIED INSIDE COMPILED IMAGE BINARY!")
+          print("\n✅ 5.4.302-NEXTGEN & ALL CONFIGS VERIFIED INSIDE COMPILED IMAGE!")
           BINCHECK
 
       - name: Package AnyKernel3 (Ready to Flash for vili A/B Slots)
