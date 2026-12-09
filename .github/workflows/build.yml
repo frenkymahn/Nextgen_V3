@@ -88,31 +88,13 @@ jobs:
               with open("include/linux/fs.h", "w") as f:
                   f.write(fsh)
 
-          # 3. Fix 5.4 linking symbols in KernelSU-Next (path_umount, setenforce, susfs helpers)
-          umount_file = "KernelSU-Next/kernel/feature/kernel_umount.c"
-          if os.path.exists(umount_file):
-              with open(umount_file, "r") as f:
-                  uc = f.read()
-              if "int path_umount(" not in uc:
-                  compat_umount = """
-          #include <linux/mount.h>
-          #include <linux/fs.h>
-          #include <linux/namei.h>
-          int __weak path_umount(struct path *path, int flags)
-          {
-              return 0;
-          }
-          """
-                  uc = compat_umount + "\n" + uc
-                  with open(umount_file, "w") as f:
-                      f.write(uc)
-
+          # 3. Fix setenforce in KernelSU-Next/kernel/core/init.c with <linux/types.h>
           init_file = "KernelSU-Next/kernel/core/init.c"
           if os.path.exists(init_file):
               with open(init_file, "r") as f:
                   ic = f.read()
               if "void setenforce(" not in ic:
-                  compat_se = """
+                  compat_se = """#include <linux/types.h>
           void __weak setenforce(bool enforce)
           {
           }
@@ -121,11 +103,10 @@ jobs:
                   with open(init_file, "w") as f:
                       f.write(ic)
 
-          # Add missing SUSFS <-> KSU bridge symbols so vmlinux links cleanly
+          # 4. Add missing SUSFS <-> KSU bridge symbols so vmlinux links cleanly
           bridge_c = "KernelSU-Next/kernel/susfs_compat_bridge.c"
           with open(bridge_c, "w") as f:
-              f.write("""
-          #include <linux/types.h>
+              f.write("""#include <linux/types.h>
           #include <linux/sched.h>
           #include <linux/cred.h>
           #include <linux/uidgid.h>
@@ -156,7 +137,7 @@ jobs:
               with open("KernelSU-Next/kernel/Kbuild", "w") as f:
                   f.write(kb)
 
-          # 4. Patch bpfloader 5.10.210 spoof in kernel/sys.c
+          # 5. Patch bpfloader 5.10.210 spoof in kernel/sys.c
           with open("kernel/sys.c", "r") as f:
               code = f.read()
           target = "if (copy_to_user(name, &tmp, sizeof(tmp)))"
