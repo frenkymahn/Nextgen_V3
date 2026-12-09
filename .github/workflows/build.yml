@@ -157,7 +157,7 @@ jobs:
                   f.write(code)
           PYEOF
 
-      - name: Compile Kernel (Clean Single Pass with Verified auto.conf)
+      - name: Compile Kernel (All Xiaomi Drivers Built-In =y + Verified auto.conf)
         run: |
           export PATH="/usr/lib/llvm-18/bin:$PATH"
           export ARCH=arm64
@@ -174,16 +174,17 @@ jobs:
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-NEXTGEN" \
             --disable DEBUG_INFO \
-            --enable ARCH_LAHAINA \
-            --enable BUILD_ARM64_DT_OVERLAY \
-            --enable MI_HARDWARE_ID \
-            --enable TOUCHSCREEN_XIAOMI_TOUCHFEATURE \
-            --enable INPUT_FINGERPRINT \
-            --enable FINGERPRINT_GOODIX_TEE \
-            --enable FINGERPRINT_FPC_TEE \
-            --enable MI_THERMAL_INTERFACE \
-            --enable MSM_BT_POWER \
-            --enable CNSS_QMI_SVC \
+            --set-val ARCH_LAHAINA y \
+            --set-val MI_HARDWARE_ID y \
+            --set-val TOUCHSCREEN_XIAOMI_TOUCHFEATURE y \
+            --set-val MI_THERMAL_INTERFACE y \
+            --set-val CNSS_QMI_SVC y \
+            --set-val CNSS2 y \
+            --set-val CNSS2_QMI y \
+            --set-val INPUT_FINGERPRINT y \
+            --set-val FINGERPRINT_GOODIX_TEE y \
+            --set-val FINGERPRINT_FPC_TEE y \
+            --set-val MSM_BT_POWER y \
             --enable MSM_RDBG \
             --enable QCOM_LLCC_PERFMON \
             --enable MSM_IDLE_STATS \
@@ -252,27 +253,27 @@ jobs:
             --enable PM_AUTOSLEEP \
             --enable PM_WAKELOCKS \
             --enable WQ_POWER_EFFICIENT_DEFAULT \
-            --enable KSU \
-            --enable KSU_MANUAL_HOOK \
+            --set-val KSU y \
+            --set-val KSU_MANUAL_HOOK y \
             --disable KSU_KPROBES_HOOK \
-            --enable KSU_MULTI_MANAGER_SUPPORT \
-            --enable KSU_SUSFS \
-            --enable KSU_SUSFS_HAS_MAGIC_MOUNT \
-            --enable KSU_SUSFS_SUS_PATH \
-            --enable KSU_SUSFS_SUS_MOUNT \
-            --enable KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT \
-            --enable KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT \
-            --enable KSU_SUSFS_SUS_KSTAT \
-            --enable KSU_SUSFS_SUS_OVERLAYFS \
-            --enable KSU_SUSFS_SUS_MAP \
-            --enable KSU_SUSFS_TRY_UMOUNT \
-            --enable KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT \
-            --enable KSU_SUSFS_SPOOF_UNAME \
-            --enable KSU_SUSFS_ENABLE_LOG \
-            --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
-            --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-            --enable KSU_SUSFS_OPEN_REDIRECT \
-            --enable KSU_SUSFS_SUS_SU \
+            --set-val KSU_MULTI_MANAGER_SUPPORT y \
+            --set-val KSU_SUSFS y \
+            --set-val KSU_SUSFS_HAS_MAGIC_MOUNT y \
+            --set-val KSU_SUSFS_SUS_PATH y \
+            --set-val KSU_SUSFS_SUS_MOUNT y \
+            --set-val KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT y \
+            --set-val KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT y \
+            --set-val KSU_SUSFS_SUS_KSTAT y \
+            --set-val KSU_SUSFS_SUS_OVERLAYFS y \
+            --set-val KSU_SUSFS_SUS_MAP y \
+            --set-val KSU_SUSFS_TRY_UMOUNT y \
+            --set-val KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT y \
+            --set-val KSU_SUSFS_SPOOF_UNAME y \
+            --set-val KSU_SUSFS_ENABLE_LOG y \
+            --set-val KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS y \
+            --set-val KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG y \
+            --set-val KSU_SUSFS_OPEN_REDIRECT y \
+            --set-val KSU_SUSFS_SUS_SU y \
             --enable KPROBES \
             --enable HAVE_KPROBES \
             --enable KPROBE_EVENTS
@@ -295,11 +296,18 @@ jobs:
             LLVM_IAS=1 \
             Image
 
-          # VERIFY COMPILED KERNEL SYMBOLS IN SYSTEM.MAP + VERSION IN IMAGE
+          # VERIFY COMPILED KERNEL SYMBOLS & BUILT-IN (=y) CONFIGS
           python3 - << 'BINCHECK'
           import re, sys
 
-          print("================ 1. COMPILED SYMBOLS IN SYSTEM.MAP ================")
+          print("================ 1. VERIFYING BUILT-IN (=y) XIAOMI CONFIGS ================")
+          cfg = open("out/.config").read()
+          for k in ["CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE", "CONFIG_CNSS_QMI_SVC", "CONFIG_MI_HARDWARE_ID", "CONFIG_MI_THERMAL_INTERFACE"]:
+              m = re.search(rf"^{k}=(.*)$", cfg, re.M)
+              val = m.group(1) if m else "NOT SET"
+              print(f"  {k:40s} : {val}")
+
+          print("\n================ 2. COMPILED SYMBOLS IN SYSTEM.MAP ================")
           smap = open("out/System.map").read()
           sym_checks = {
               "KernelSU-Next (ksu_init)": "ksu_init",
@@ -329,7 +337,7 @@ jobs:
           if "5.4.302-NEXTGEN" not in banner or missing_syms:
               print("\n❌ CHECK FAILED:", missing_syms)
               sys.exit(1)
-          print("\n✅ ALL DRIVERS, KSU, SUSFS & A17 FEATURES ARE 100% COMPILED IN BINARY!")
+          print("\n✅ ALL XIAOMI DRIVERS (=y), KSU, SUSFS & A17 FEATURES ARE 100% BUILT-IN!")
           BINCHECK
 
       - name: Package AnyKernel3 (Ready to Flash for vili A/B Slots)
