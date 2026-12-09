@@ -103,7 +103,7 @@ jobs:
                   with open(init_file, "w") as f:
                       f.write(ic)
 
-          # 4. Add path_umount & missing SUSFS <-> KSU bridge symbols so vmlinux links cleanly
+          # 4. Add path_umount & missing SUSFS <-> KSU bridge symbols
           bridge_c = "KernelSU-Next/kernel/susfs_compat_bridge.c"
           with open(bridge_c, "w") as f:
               f.write("""#include <linux/types.h>
@@ -157,101 +157,196 @@ jobs:
                   f.write(code)
           PYEOF
 
-      - name: Apply HyperOS 4 / A17 + Banking Hide SUSFS v2.0.0 + Thermal/Battery Configs
-        run: |
-          DEFCONFIG="arch/arm64/configs/kangaroox-vili_defconfig"
-          sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NEXTGEN"/' $DEFCONFIG
-          cat << 'EOC' >> $DEFCONFIG
-          # HyperOS 4 / Android 17 / eBPF / Filesystem Support
-          CONFIG_BPF=y
-          CONFIG_BPF_SYSCALL=y
-          CONFIG_CGROUP_BPF=y
-          CONFIG_BPF_JIT=y
-          CONFIG_BPF_JIT_ALWAYS_ON=y
-          CONFIG_HAVE_EBPF_JIT=y
-          CONFIG_BPF_EVENTS=y
-          CONFIG_BPF_STREAM_PARSER=y
-          CONFIG_NETFILTER_XT_MATCH_BPF=y
-          CONFIG_NET_CLS_BPF=y
-          CONFIG_DEVTMPFS=y
-          CONFIG_DEVTMPFS_MOUNT=y
-          CONFIG_USERFAULTFD=y
-          CONFIG_HAVE_ARCH_USERFAULTFD_MINOR=y
-          CONFIG_TMPFS_XATTR=y
-          CONFIG_TMPFS_POSIX_ACL=y
-          CONFIG_OVERLAY_FS=y
-          CONFIG_OVERLAY_FS_REDIRECT_DIR=y
-          CONFIG_OVERLAY_FS_INDEX=y
-          CONFIG_EROFS_FS=y
-          CONFIG_EROFS_FS_XATTR=y
-          CONFIG_EROFS_FS_POSIX_ACL=y
-          CONFIG_EROFS_FS_SECURITY=y
-          CONFIG_EROFS_FS_ZIP=y
-          CONFIG_MMC_CQHCI_CRYPTO=y
-          CONFIG_MMC_CQHCI_CRYPTO_QTI=y
-          CONFIG_MMC_CRYPTO=y
-
-          # Thermal Control (No Overheating on SM8350)
-          CONFIG_THERMAL=y
-          CONFIG_CPU_THERMAL=y
-          CONFIG_DEVFREQ_THERMAL=y
-          CONFIG_THERMAL_GOV_STEP_WISE=y
-          CONFIG_THERMAL_GOV_POWER_ALLOCATOR=y
-
-          # Performance & Network Optimization
-          CONFIG_CPU_FREQ=y
-          CONFIG_CPU_FREQ_STAT=y
-          CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
-          CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
-          CONFIG_HZ_300=y
-          CONFIG_HZ=300
-          CONFIG_ZRAM_DEF_COMP_LZ4=y
-          CONFIG_ZRAM_WRITEBACK=y
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_BBR=y
-          CONFIG_DEFAULT_TCP_CONG="bbr"
-
-          # Battery Backup & Deep Sleep Efficiency
-          CONFIG_CPU_IDLE=y
-          CONFIG_ARM_CPUIDLE=y
-          CONFIG_PM_AUTOSLEEP=y
-          CONFIG_PM_WAKELOCKS=y
-          CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
-
-          # KernelSU-Next Legacy + Full SUSFS v2.0.0 Banking App Hide
-          CONFIG_KSU=y
-          CONFIG_KSU_MANUAL_HOOK=y
-          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
-          CONFIG_KSU_SUSFS_SUS_MAP=y
-          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          CONFIG_KSU_SUSFS_ENABLE_LOG=y
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-          CONFIG_KSU_SUSFS_SUS_SU=y
-          CONFIG_KPROBES=y
-          CONFIG_HAVE_KPROBES=y
-          CONFIG_KPROBE_EVENTS=y
-          EOC
-
-      - name: Compile Kernel (Image Only like HoshinoNeko)
+      - name: Compile Kernel with ALL RED-vili Hardware + HoshinoNeko A17 + SUSFS v2.0.0 Configs
         run: |
           export PATH="/usr/lib/llvm-18/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
+          DEFCONFIG="arch/arm64/configs/kangaroox-vili_defconfig"
+          sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NEXTGEN"/' $DEFCONFIG
+
           make O=out ARCH=arm64 kangaroox-vili_defconfig
-          ./scripts/config --file out/.config --disable KSU_KPROBES_HOOK --enable KSU_MANUAL_HOOK --enable KSU_SUSFS
+
+          # Enable ALL RED-vili board/display/touch/Wi-Fi/fingerprint/battery drivers + HoshinoNeko A17/eBPF/SUSFS v2.0.0
+          ./scripts/config --file out/.config \
+            --enable BOARD_XIAOMI \
+            --enable BOARD_XIAOMI_LAHAINA \
+            --enable BOARD_XIAOMI_VILI \
+            --enable VILI_FOR_BUILD \
+            --enable BUILD_ARM64_DT_OVERLAY \
+            --enable MI_HARDWARE_ID \
+            --enable BACKLIGHT_QCOM_SPMI_WLED \
+            --enable TOUCHSCREEN_XIAOMI_TOUCHFEATURE \
+            --enable INPUT_FINGERPRINT \
+            --enable FINGERPRINT_GOODIX_TEE \
+            --enable FINGERPRINT_FPC_TEE \
+            --enable MI_THERMAL_INTERFACE \
+            --enable MSM_BT_POWER \
+            --enable CNSS_QMI_SVC \
+            --enable MSM_RDBG \
+            --enable QCOM_LLCC_PERFMON \
+            --enable MSM_IDLE_STATS \
+            --enable QCOM_SUBSYSTEM_SLEEP_STATS \
+            --enable SLIMBUS_MSM_NGD \
+            --enable BPF \
+            --enable BPF_SYSCALL \
+            --enable CGROUP_BPF \
+            --enable BPF_JIT \
+            --enable BPF_JIT_ALWAYS_ON \
+            --enable HAVE_EBPF_JIT \
+            --enable BPF_EVENTS \
+            --enable BPF_STREAM_PARSER \
+            --enable NETFILTER_XT_MATCH_BPF \
+            --enable NET_CLS_BPF \
+            --enable NET_SOCK_MSG \
+            --enable DEVTMPFS \
+            --enable DEVTMPFS_MOUNT \
+            --enable USERFAULTFD \
+            --enable HAVE_ARCH_USERFAULTFD_MINOR \
+            --enable TMPFS_XATTR \
+            --enable TMPFS_POSIX_ACL \
+            --enable OVERLAY_FS \
+            --enable OVERLAY_FS_REDIRECT_DIR \
+            --enable OVERLAY_FS_INDEX \
+            --enable EROFS_FS \
+            --enable EROFS_FS_XATTR \
+            --enable EROFS_FS_POSIX_ACL \
+            --enable EROFS_FS_SECURITY \
+            --enable EROFS_FS_ZIP \
+            --enable F2FS_FS_COMPRESSION \
+            --enable F2FS_FS_LZO \
+            --enable F2FS_FS_LZORLE \
+            --enable F2FS_FS_LZ4 \
+            --enable F2FS_FS_LZ4HC \
+            --enable F2FS_FS_ZSTD \
+            --enable F2FS_IOSTAT \
+            --enable EXFAT_FS \
+            --enable MMC_CQHCI_CRYPTO \
+            --enable MMC_CQHCI_CRYPTO_QTI \
+            --enable MMC_CRYPTO \
+            --enable CRYPTO_SKCIPHER \
+            --enable CRYPTO_SKCIPHER2 \
+            --enable CRYPTO_LIB_BLAKE2S_GENERIC \
+            --enable THERMAL \
+            --enable CPU_THERMAL \
+            --enable DEVFREQ_THERMAL \
+            --enable THERMAL_GOV_STEP_WISE \
+            --enable THERMAL_GOV_POWER_ALLOCATOR \
+            --enable THERMAL_STATISTICS \
+            --enable CPU_FREQ \
+            --enable CPU_FREQ_STAT \
+            --enable CPU_FREQ_DEFAULT_GOV_SCHEDUTIL \
+            --enable CPU_FREQ_GOV_SCHEDUTIL \
+            --enable HZ_300 \
+            --enable ZRAM_DEF_COMP_LZ4 \
+            --enable ZRAM_WRITEBACK \
+            --enable TCP_CONG_ADVANCED \
+            --enable TCP_CONG_BBR \
+            --enable DEFAULT_BBR \
+            --enable CPU_IDLE \
+            --enable ARM_CPUIDLE \
+            --enable PM_AUTOSLEEP \
+            --enable PM_WAKELOCKS \
+            --enable WQ_POWER_EFFICIENT_DEFAULT \
+            --enable KSU \
+            --enable KSU_MANUAL_HOOK \
+            --disable KSU_KPROBES_HOOK \
+            --enable KSU_MULTI_MANAGER_SUPPORT \
+            --enable KSU_SUSFS \
+            --enable KSU_SUSFS_HAS_MAGIC_MOUNT \
+            --enable KSU_SUSFS_SUS_PATH \
+            --enable KSU_SUSFS_SUS_MOUNT \
+            --enable KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT \
+            --enable KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT \
+            --enable KSU_SUSFS_SUS_KSTAT \
+            --enable KSU_SUSFS_SUS_OVERLAYFS \
+            --enable KSU_SUSFS_SUS_MAP \
+            --enable KSU_SUSFS_TRY_UMOUNT \
+            --enable KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT \
+            --enable KSU_SUSFS_SPOOF_UNAME \
+            --enable KSU_SUSFS_ENABLE_LOG \
+            --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+            --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+            --enable KSU_SUSFS_OPEN_REDIRECT \
+            --enable KSU_SUSFS_SUS_SU \
+            --enable KPROBES \
+            --enable HAVE_KPROBES \
+            --enable KPROBE_EVENTS
+
+          yes "" | make O=out ARCH=arm64 olddefconfig
+
+          # Detailed Config Audit: Check EVERY required symbol & explain exact Kconfig dependency if dropped
+          python3 - << 'AUDITEOF'
+          import os, re, sys
+
+          with open("out/.config", "r") as f:
+              cfg_text = f.read()
+
+          active = {}
+          for line in cfg_text.splitlines():
+              if line.startswith("CONFIG_") and "=" in line:
+                  k, v = line.split("=", 1)
+                  active[k[7:]] = v
+
+          required = [
+              "BOARD_XIAOMI", "BOARD_XIAOMI_LAHAINA", "BOARD_XIAOMI_VILI", "VILI_FOR_BUILD",
+              "BACKLIGHT_QCOM_SPMI_WLED", "TOUCHSCREEN_XIAOMI_TOUCHFEATURE",
+              "INPUT_FINGERPRINT", "FINGERPRINT_GOODIX_TEE", "FINGERPRINT_FPC_TEE",
+              "MI_THERMAL_INTERFACE", "CNSS_QMI_SVC",
+              "BPF", "BPF_SYSCALL", "CGROUP_BPF", "BPF_JIT", "BPF_JIT_ALWAYS_ON",
+              "DEVTMPFS", "DEVTMPFS_MOUNT", "USERFAULTFD", "TMPFS_XATTR",
+              "OVERLAY_FS", "EROFS_FS", "F2FS_FS_COMPRESSION", "EXFAT_FS",
+              "MMC_CQHCI_CRYPTO", "KSU", "KSU_SUSFS"
+          ]
+
+          def find_kconfig_reason(sym):
+              reasons = []
+              for root, _, files in os.walk("."):
+                  if "./out" in root or "./.git" in root:
+                      continue
+                  for fn in files:
+                      if "Kconfig" in fn:
+                          p = os.path.join(root, fn)
+                          try:
+                              with open(p, "r", errors="ignore") as kf:
+                                  lines = kf.readlines()
+                              for i, l in enumerate(lines):
+                                  if re.match(rf'^(menu)?config\s+{sym}\b', l.strip()):
+                                      block = []
+                                      for j in range(i+1, min(i+25, len(lines))):
+                                          s = lines[j].strip()
+                                          if re.match(r'^(menu)?config\s+', s) or s.startswith("endmenu") or s.startswith("endif"):
+                                              break
+                                          if s.startswith("depends on ") or s.startswith("select "):
+                                              block.append(s)
+                                              deps = re.findall(r'\b[A-Z0-9_]{3,}\b', s)
+                                              missing_deps = [d for d in deps if d not in active]
+                                              if missing_deps:
+                                                  block.append(f"  --> MISSING PARENT DEP(S): {', '.join(missing_deps)}")
+                                      reasons.append(f"Defined in {p}:{i+1} | " + (" ; ".join(block) if block else "No explicit depends on found (check arch/Kconfig)"))
+                          except Exception:
+                              pass
+              return reasons if reasons else ["Symbol not found in any Kconfig file in this kernel source!"]
+
+          failed = []
+          print("================ CONFIG VERIFICATION REPORT ================")
+          for sym in required:
+              val = active.get(sym, "NOT SET")
+              print(f"  CONFIG_{sym:34s} : {val}")
+              if val != "y":
+                  failed.append(sym)
+
+          if failed:
+              print("\n❌ BUILD STOPPED! THE FOLLOWING CONFIGS WERE DROPPED BY OLDDEFCONFIG:")
+              for sym in failed:
+                  print(f"\n[FAILED] CONFIG_{sym} -> Became NOT SET")
+                  for r in find_kconfig_reason(sym):
+                      print(f"   Reason: {r}")
+              sys.exit(1)
+          else:
+              print("\n✅ ALL CRITICAL CONFIGS ARE LOCKED (=y)! PROCEEDING TO COMPILE...")
+          AUDITEOF
+
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
             CC=clang \
@@ -268,7 +363,7 @@ jobs:
             LLVM_IAS=1 \
             Image
 
-      - name: Package AnyKernel3 (HoshinoNeko Style - Image Only for vili)
+      - name: Package AnyKernel3 (Ready to Flash for vili A/B Slots)
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
@@ -277,6 +372,8 @@ jobs:
           sed -i 's/device.name1=.*/device.name1=vili/' AnyKernel3/anykernel.sh
           sed -i 's/device.name2=.*/device.name2=lahaina/' AnyKernel3/anykernel.sh
           sed -i 's/device.name3=.*/device.name3=Xiaomi 11T Pro/' AnyKernel3/anykernel.sh
+          sed -i 's|BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' AnyKernel3/anykernel.sh
+          sed -i 's|IS_SLOT_DEVICE=.*|IS_SLOT_DEVICE=1;|' AnyKernel3/anykernel.sh
           cp out/arch/arm64/boot/Image AnyKernel3/
           cd AnyKernel3
           zip -r9 ../NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS-v2.0.0.zip *
