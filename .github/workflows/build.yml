@@ -157,7 +157,7 @@ jobs:
                   f.write(code)
           PYEOF
 
-      - name: Compile Kernel with ALL RED-vili Hardware + HoshinoNeko A17 + SUSFS v2.0.0 Configs
+      - name: Compile Kernel with ALL vili Hardware + HoshinoNeko A17 + SUSFS v2.0.0 Configs
         run: |
           export PATH="/usr/lib/llvm-18/bin:$PATH"
           export ARCH=arm64
@@ -167,12 +167,11 @@ jobs:
 
           make O=out ARCH=arm64 kangaroox-vili_defconfig
 
-          # Enable ALL RED-vili board/display/touch/Wi-Fi/fingerprint/battery drivers + HoshinoNeko A17/eBPF/SUSFS v2.0.0
+          # Enable ALL vili display/touch/Wi-Fi/fingerprint/battery drivers + BLK_INLINE_ENCRYPTION + HoshinoNeko A17/eBPF/SUSFS v2.0.0
           ./scripts/config --file out/.config \
-            --enable BOARD_XIAOMI \
-            --enable BOARD_XIAOMI_LAHAINA \
-            --enable BOARD_XIAOMI_VILI \
-            --enable VILI_FOR_BUILD \
+            --enable ARCH_LAHAINA \
+            --enable MACH_XIAOMI_LAHAINA \
+            --enable MACH_XIAOMI_VILI \
             --enable BUILD_ARM64_DT_OVERLAY \
             --enable MI_HARDWARE_ID \
             --enable BACKLIGHT_QCOM_SPMI_WLED \
@@ -188,6 +187,14 @@ jobs:
             --enable MSM_IDLE_STATS \
             --enable QCOM_SUBSYSTEM_SLEEP_STATS \
             --enable SLIMBUS_MSM_NGD \
+            --enable BLK_INLINE_ENCRYPTION \
+            --enable BLK_INLINE_ENCRYPTION_FALLBACK \
+            --enable MMC_CQHCI_CRYPTO \
+            --enable MMC_CQHCI_CRYPTO_QTI \
+            --enable MMC_CRYPTO \
+            --enable CRYPTO_SKCIPHER \
+            --enable CRYPTO_SKCIPHER2 \
+            --enable CRYPTO_LIB_BLAKE2S_GENERIC \
             --enable BPF \
             --enable BPF_SYSCALL \
             --enable CGROUP_BPF \
@@ -221,12 +228,6 @@ jobs:
             --enable F2FS_FS_ZSTD \
             --enable F2FS_IOSTAT \
             --enable EXFAT_FS \
-            --enable MMC_CQHCI_CRYPTO \
-            --enable MMC_CQHCI_CRYPTO_QTI \
-            --enable MMC_CRYPTO \
-            --enable CRYPTO_SKCIPHER \
-            --enable CRYPTO_SKCIPHER2 \
-            --enable CRYPTO_LIB_BLAKE2S_GENERIC \
             --enable THERMAL \
             --enable CPU_THERMAL \
             --enable DEVFREQ_THERMAL \
@@ -289,14 +290,15 @@ jobs:
                   active[k[7:]] = v
 
           required = [
-              "BOARD_XIAOMI", "BOARD_XIAOMI_LAHAINA", "BOARD_XIAOMI_VILI", "VILI_FOR_BUILD",
+              "ARCH_LAHAINA",
               "BACKLIGHT_QCOM_SPMI_WLED", "TOUCHSCREEN_XIAOMI_TOUCHFEATURE",
               "INPUT_FINGERPRINT", "FINGERPRINT_GOODIX_TEE", "FINGERPRINT_FPC_TEE",
               "MI_THERMAL_INTERFACE", "CNSS_QMI_SVC",
+              "BLK_INLINE_ENCRYPTION", "MMC_CQHCI_CRYPTO",
               "BPF", "BPF_SYSCALL", "CGROUP_BPF", "BPF_JIT", "BPF_JIT_ALWAYS_ON",
               "DEVTMPFS", "DEVTMPFS_MOUNT", "USERFAULTFD", "TMPFS_XATTR",
               "OVERLAY_FS", "EROFS_FS", "F2FS_FS_COMPRESSION", "EXFAT_FS",
-              "MMC_CQHCI_CRYPTO", "KSU", "KSU_SUSFS"
+              "KSU", "KSU_SUSFS"
           ]
 
           def find_kconfig_reason(sym):
@@ -323,7 +325,7 @@ jobs:
                                               missing_deps = [d for d in deps if d not in active]
                                               if missing_deps:
                                                   block.append(f"  --> MISSING PARENT DEP(S): {', '.join(missing_deps)}")
-                                      reasons.append(f"Defined in {p}:{i+1} | " + (" ; ".join(block) if block else "No explicit depends on found (check arch/Kconfig)"))
+                                      reasons.append(f"Defined in {p}:{i+1} | " + (" ; ".join(block) if block else "No explicit depends on found"))
                           except Exception:
                               pass
               return reasons if reasons else ["Symbol not found in any Kconfig file in this kernel source!"]
