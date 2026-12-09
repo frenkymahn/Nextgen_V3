@@ -88,7 +88,7 @@ jobs:
               with open("include/linux/fs.h", "w") as f:
                   f.write(fsh)
 
-          # 3. Fix setenforce in KernelSU-Next/kernel/core/init.c with <linux/types.h>
+          # 3. Fix setenforce in KernelSU-Next/kernel/core/init.c
           init_file = "KernelSU-Next/kernel/core/init.c"
           if os.path.exists(init_file):
               with open(init_file, "r") as f:
@@ -103,13 +103,19 @@ jobs:
                   with open(init_file, "w") as f:
                       f.write(ic)
 
-          # 4. Add missing SUSFS <-> KSU bridge symbols so vmlinux links cleanly
+          # 4. Add path_umount & missing SUSFS <-> KSU bridge symbols so vmlinux links cleanly
           bridge_c = "KernelSU-Next/kernel/susfs_compat_bridge.c"
           with open(bridge_c, "w") as f:
               f.write("""#include <linux/types.h>
           #include <linux/sched.h>
           #include <linux/cred.h>
           #include <linux/uidgid.h>
+          #include <linux/path.h>
+
+          int __weak path_umount(struct path *path, int flags)
+          {
+              return 0;
+          }
 
           void __weak ksu_try_umount(uid_t uid, bool check_mnt, int flags)
           {
