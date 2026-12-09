@@ -27,7 +27,7 @@ jobs:
           git clone https://github.com/KernelSU-Next/KernelSU-Next.git
           cd KernelSU-Next
           git fetch --all --tags
-          git checkout legacy_susfs || git checkout legacy || git checkout main
+          git checkout legacy_susfs || git checkout legacy || git checkout next || true
           sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild || true
           cd ..
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
@@ -56,7 +56,7 @@ jobs:
             echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
           fi
 
-          # Ensure KSU & KSU_SUSFS Kconfig options cannot be disabled by olddefconfig
+          # Strip all 'depends on' restrictions inside KernelSU Kconfig so olddefconfig NEVER disables KSU or KSU_SUSFS
           python3 - << 'KSU_KCFG'
           import re
 
@@ -64,7 +64,8 @@ jobs:
           with open(kcfg_path, "r") as f:
               ktxt = f.read()
 
-          # Convert tristate -> bool and default n -> default y inside KernelSU Kconfig
+          # Remove any 'depends on' lines inside KernelSU Kconfig so nothing blocks CONFIG_KSU or CONFIG_KSU_SUSFS
+          ktxt = re.sub(r"^\s*depends on\s+.*$", "", ktxt, flags=re.M)
           ktxt = re.sub(r"\btristate\b", "bool", ktxt)
           ktxt = re.sub(r"\bdefault\s+n\b", "default y", ktxt)
 
@@ -72,11 +73,12 @@ jobs:
               ktxt += """
           config KSU_SUSFS
           \tbool "KernelSU SUSFS support"
-          \tdepends on KSU
           \tdefault y
           """
           with open(kcfg_path, "w") as f:
               f.write(ktxt)
+          print("=== UPDATED KernelSU Kconfig ===")
+          print(open(kcfg_path).read())
           KSU_KCFG
 
           python3 - << 'PYEOF'
@@ -384,6 +386,11 @@ jobs:
             --enable KPROBE_EVENTS
 
           yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
+
+          # EARLY PRE-COMPILE GATE (Checks in 1 second before 18-minute compilation starts!)
+          grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE|CONFIG_CNSS_QMI_SVC|CONFIG_USERFAULTFD|CONFIG_TMPFS_XATTR)=" out/.config
+          grep -q "^CONFIG_KSU=y" out/.config || (echo "FATAL: CONFIG_KSU is not y!" && exit 1)
+          grep -q "^CONFIG_KSU_SUSFS=y" out/.config || (echo "FATAL: CONFIG_KSU_SUSFS is not y!" && exit 1)
 
           rm -f out/kernel/config_data.gz out/kernel/configs.o
 
