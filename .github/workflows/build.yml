@@ -79,12 +79,13 @@ jobs:
           """
           with open(kcfg_path, "w") as f:
               f.write(ktxt)
+          print("=== UPDATED KernelSU Kconfig ===")
+          print(open(kcfg_path).read())
           KSU_KCFG
 
           python3 - << 'PYEOF'
           import re, os
 
-          # 1. Ensure susfs_mnt_id_backup exists in struct vfsmount (include/linux/mount.h)
           with open("include/linux/mount.h", "r") as f:
               mh = f.read()
           if "susfs_mnt_id_backup" not in mh:
@@ -97,7 +98,6 @@ jobs:
               with open("include/linux/mount.h", "w") as f:
                   f.write(mh)
 
-          # 2. Ensure SUSFS inode state flags exist in include/linux/fs.h
           with open("include/linux/fs.h", "r") as f:
               fsh = f.read()
           if "INODE_STATE_SUS_KSTAT" not in fsh:
@@ -113,7 +113,6 @@ jobs:
               with open("include/linux/fs.h", "w") as f:
                   f.write(fsh)
 
-          # 3. Fix setenforce in KernelSU-Next/kernel/core/init.c
           init_file = "KernelSU-Next/kernel/core/init.c"
           if os.path.exists(init_file):
               with open(init_file, "r") as f:
@@ -128,7 +127,6 @@ jobs:
                   with open(init_file, "w") as f:
                       f.write(ic)
 
-          # 4. Complete SUSFS <-> KSU compatibility bridge (all 10 weak symbols for 5.4 linking)
           bridge_c = "KernelSU-Next/kernel/susfs_compat_bridge.c"
           with open(bridge_c, "w") as f:
               f.write("""#include <linux/types.h>
@@ -191,7 +189,6 @@ jobs:
                       with open(mkfile, "w") as f:
                           f.write(kb)
 
-          # 5. Patch bpfloader 5.10.210 spoof in kernel/sys.c
           with open("kernel/sys.c", "r") as f:
               code = f.read()
           target = "if (copy_to_user(name, &tmp, sizeof(tmp)))"
@@ -410,7 +407,8 @@ jobs:
 
           yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
 
-          grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE|CONFIG_CNSS_QMI_SVC|CONFIG_USERFAULTFD|CONFIG_TMPFS_XATTR)=" out/.config
+          # EARLY GATE: Fails in 1 second if KSU or KSU_SUSFS is not =y before compiling
+          grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS)=" out/.config || true
           grep -q "^CONFIG_KSU=y" out/.config || (echo "FATAL: CONFIG_KSU is not y!" && exit 1)
           grep -q "^CONFIG_KSU_SUSFS=y" out/.config || (echo "FATAL: CONFIG_KSU_SUSFS is not y!" && exit 1)
 
@@ -432,7 +430,6 @@ jobs:
             LLVM_IAS=1 \
             Image
 
-          # STRICT GATE: VERIFY EVERY SINGLE CONFIG IS =y INSIDE EMBEDDED IKCONFIG OF Image
           python3 - << 'BINCHECK'
           import re, sys, zlib
 
