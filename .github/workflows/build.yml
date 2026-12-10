@@ -29,7 +29,6 @@ jobs:
           git fetch --all --tags
           git checkout legacy_susfs || git checkout legacy || git checkout next || true
           sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild || true
-          # Fix Linux 5.4 tracepoint compatibility in hook_manager.c
           if [ -f kernel/hook/hook_manager.c ]; then
             sed -i 's/register_trace_prio_sys_enter(\([^,]*\), \([^,]*\), [^)]*)/register_trace_sys_enter(\1, \2)/g' kernel/hook/hook_manager.c
             sed -i 's/unregister_trace_prio_sys_enter/unregister_trace_sys_enter/g' kernel/hook/hook_manager.c
@@ -129,7 +128,7 @@ jobs:
                   with open(init_file, "w") as f:
                       f.write(ic)
 
-          # 4. Add path_umount & missing SUSFS <-> KSU bridge symbols
+          # 4. Complete SUSFS <-> KSU compatibility bridge (all 10 weak symbols for 5.4 linking)
           bridge_c = "KernelSU-Next/kernel/susfs_compat_bridge.c"
           with open(bridge_c, "w") as f:
               f.write("""#include <linux/types.h>
@@ -137,6 +136,9 @@ jobs:
           #include <linux/cred.h>
           #include <linux/uidgid.h>
           #include <linux/path.h>
+          #include <linux/fs.h>
+
+          bool ksu_devpts_hook __weak = false;
 
           int __weak path_umount(struct path *path, int flags)
           {
@@ -161,13 +163,33 @@ jobs:
           {
               ksu_try_umount(uid, false, 0);
           }
+
+          int __weak ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos)
+          {
+              return 0;
+          }
+
+          int __weak ksu_handle_devpts(struct inode *inode)
+          {
+              return 0;
+          }
+
+          void __weak ksu_susfs_disable_sus_su(void)
+          {
+          }
+
+          void __weak ksu_susfs_enable_sus_su(void)
+          {
+          }
           """)
-          with open("KernelSU-Next/kernel/Kbuild", "r") as f:
-              kb = f.read()
-          if "susfs_compat_bridge.o" not in kb:
-              kb += "\nkernelsu-objs += susfs_compat_bridge.o\n"
-              with open("KernelSU-Next/kernel/Kbuild", "w") as f:
-                  f.write(kb)
+          for mkfile in ["KernelSU-Next/kernel/Kbuild", "KernelSU-Next/kernel/Makefile"]:
+              if os.path.exists(mkfile):
+                  with open(mkfile, "r") as f:
+                      kb = f.read()
+                  if "susfs_compat_bridge.o" not in kb:
+                      kb += "\nobj-y += susfs_compat_bridge.o\n"
+                      with open(mkfile, "w") as f:
+                          f.write(kb)
 
           # 5. Patch bpfloader 5.10.210 spoof in kernel/sys.c
           with open("kernel/sys.c", "r") as f:
