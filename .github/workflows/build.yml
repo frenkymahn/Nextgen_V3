@@ -20,31 +20,89 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      - name: Setup KernelSU-Next + Full Linux 5.4 Compatibility Fixes
+      - name: Setup KernelSU-Next + Complete Linux 5.4 API Compatibility Layer
         run: |
           git rm -rf KernelSU || rm -rf KernelSU
           rm -rf drivers/kernelsu
           git clone --depth=1 https://github.com/KernelSU-Next/KernelSU-Next.git
 
-          # 1. Create Linux 5.4 compatibility headers so missing 5.8+/6.3+ headers never fail
-          if [ ! -f include/linux/pgtable.h ]; then
-            echo '#include <asm/pgtable.h>' > include/linux/pgtable.h
-          fi
-          if [ ! -f include/linux/mnt_idmapping.h ]; then
-            cat << 'EOF' > include/linux/mnt_idmapping.h
-          #ifndef _LINUX_MNT_IDMAPPING_H
-          #define _LINUX_MNT_IDMAPPING_H
-          struct mnt_idmap;
-          static inline struct mnt_idmap *nop_mnt_idmap_ptr(void) { return NULL; }
+          # 1. Create complete Linux 5.4 -> 5.8+/6.x compatibility shim headers
+          cat << 'EOF' > include/linux/pgtable.h
+          #ifndef _LINUX_PGTABLE_COMPAT_H
+          #define _LINUX_PGTABLE_COMPAT_H
+          #include <asm/pgtable.h>
+          #include <linux/mm.h>
+
+          #ifndef __p4d_to_phys
+          #define __p4d_to_phys(p4d) __pud_to_phys(p4d)
+          #endif
+          #ifndef p4d_val
+          #define p4d_val(x) pud_val(x)
+          #endif
+          #ifndef __p4d
+          #define __p4d(x) __pud(x)
+          #endif
+          #ifndef p4d_none
+          #define p4d_none(p4d) pud_none(p4d)
+          #endif
+          #ifndef p4d_bad
+          #define p4d_bad(p4d) pud_bad(p4d)
+          #endif
+          #ifndef p4d_large
+          #define p4d_large(p4d) pud_sect(p4d)
+          #endif
+          #ifndef p4d_leaf
+          #define p4d_leaf(p4d) pud_sect(p4d)
+          #endif
+          #ifndef p4d_offset
+          #define p4d_offset(pgd, addr) pud_offset(pgd, addr)
+          #endif
+          #ifndef p4d_t
+          typedef pud_t p4d_t;
+          #endif
+          #ifndef P4D_MASK
+          #define P4D_MASK PUD_MASK
+          #endif
           #endif
           EOF
-          fi
 
-          # 2. Fix all 5.8+ usercopy & tracepoint functions found by Termux full scanner
+          cat << 'EOF' > include/linux/mnt_idmapping.h
+          #ifndef _LINUX_MNT_IDMAPPING_H
+          #define _LINUX_MNT_IDMAPPING_H
+          #include <linux/fs.h>
+          struct mnt_idmap;
+          #define nop_mnt_idmap (*(struct mnt_idmap *)NULL)
+          #endif
+          EOF
+
+          # 2. Inject global 5.4 compatibility header into all KernelSU-Next C/H files
+          cat << 'EOF' > KernelSU-Next/kernel/ksu_54_compat.h
+          #ifndef _KSU_54_COMPAT_H
+          #define _KSU_54_COMPAT_H
+          #include <linux/uaccess.h>
+          #include <linux/mm.h>
+          #include <linux/pgtable.h>
+          #include <linux/mnt_idmapping.h>
+
+          #define copy_to_kernel_nofault(dst, src, size) probe_kernel_write((dst), (src), (size))
+          #define copy_from_kernel_nofault(dst, src, size) probe_kernel_read((dst), (src), (size))
+          #define copy_to_user_nofault(dst, src, size) copy_to_user((dst), (src), (size))
+          #define copy_from_user_nofault(dst, src, size) copy_from_user((dst), (src), (size))
+          #define strncpy_from_user_nofault(dst, src, count) strncpy_from_user((dst), (src), (count))
+
+          #ifndef mmap_read_lock
+          #define mmap_read_lock(mm) down_read(&(mm)->mmap_sem)
+          #define mmap_read_unlock(mm) up_read(&(mm)->mmap_sem)
+          #define mmap_write_lock(mm) down_write(&(mm)->mmap_sem)
+          #define mmap_write_unlock(mm) up_write(&(mm)->mmap_sem)
+          #endif
+          #endif
+          EOF
+
           cd KernelSU-Next
           sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild || true
-          find kernel -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/strncpy_from_user_nofault/strncpy_from_user/g' {} +
-          find kernel -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/copy_from_user_nofault/copy_from_user/g' {} +
+          echo 'ccflags-y += -include $(srctree)/drivers/kernelsu/ksu_54_compat.h' >> kernel/Kbuild
+          echo 'ccflags-y += -include $(srctree)/drivers/kernelsu/ksu_54_compat.h' >> kernel/Makefile
           find kernel -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/register_trace_prio_sys_enter(\([^,]*\), \([^,]*\), [^)]*)/register_trace_sys_enter(\1, \2)/g' {} +
           find kernel -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/unregister_trace_prio_sys_enter/unregister_trace_sys_enter/g' {} +
           cd ..
