@@ -20,48 +20,28 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      - name: Setup KernelSU-Next + Complete Linux 5.4 API Compatibility Layer
+      - name: Setup KernelSU-Next (Built-in SUSFS) + Complete Linux 5.4 Compatibility
         run: |
           git rm -rf KernelSU || rm -rf KernelSU
           rm -rf drivers/kernelsu
           git clone --depth=1 https://github.com/KernelSU-Next/KernelSU-Next.git
 
-          # 1. Create complete Linux 5.4 -> 5.8+/6.x compatibility shim headers
+          # 1. Exact Linux 5.4 -> 5.8+/6.x pgtable & nop4d shim matching Nextgen_V3/include/asm-generic/pgtable-nop4d-hack.h
           cat << 'EOF' > include/linux/pgtable.h
           #ifndef _LINUX_PGTABLE_COMPAT_H
           #define _LINUX_PGTABLE_COMPAT_H
           #include <asm/pgtable.h>
+          #include <asm-generic/pgtable-nop4d-hack.h>
           #include <linux/mm.h>
 
-          #ifndef __p4d_to_phys
-          #define __p4d_to_phys(p4d) __pud_to_phys(p4d)
-          #endif
-          #ifndef p4d_val
-          #define p4d_val(x) pud_val(x)
-          #endif
-          #ifndef __p4d
-          #define __p4d(x) __pud(x)
-          #endif
-          #ifndef p4d_none
-          #define p4d_none(p4d) pud_none(p4d)
-          #endif
-          #ifndef p4d_bad
-          #define p4d_bad(p4d) pud_bad(p4d)
-          #endif
-          #ifndef p4d_large
-          #define p4d_large(p4d) pud_sect(p4d)
+          #ifndef P4D_MASK
+          #define P4D_MASK PGDIR_MASK
           #endif
           #ifndef p4d_leaf
-          #define p4d_leaf(p4d) pud_sect(p4d)
+          #define p4d_leaf(p4d) pud_sect(__pud(p4d_val(p4d)))
           #endif
-          #ifndef p4d_offset
-          #define p4d_offset(pgd, addr) pud_offset(pgd, addr)
-          #endif
-          #ifndef p4d_t
-          typedef pud_t p4d_t;
-          #endif
-          #ifndef P4D_MASK
-          #define P4D_MASK PUD_MASK
+          #ifndef __p4d_to_phys
+          #define __p4d_to_phys(p4d) ((phys_addr_t)p4d_val(p4d) & PHYS_MASK & PAGE_MASK)
           #endif
           #endif
           EOF
@@ -75,7 +55,7 @@ jobs:
           #endif
           EOF
 
-          # 2. Inject global 5.4 compatibility header into all KernelSU-Next C/H files
+          # 2. Global 5.4 compatibility header injected into every KernelSU-Next compilation unit
           cat << 'EOF' > KernelSU-Next/kernel/ksu_54_compat.h
           #ifndef _KSU_54_COMPAT_H
           #define _KSU_54_COMPAT_H
@@ -115,17 +95,8 @@ jobs:
             sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           fi
 
-      - name: Setup SUSFS v2.0.0 for 5.4, Fix Symbols & bpfloader Spoof
+      - name: Patch Kconfig, setenforce & bpfloader 5.10.210 Spoof
         run: |
-          git clone --depth=1 -b kernel-5.4 https://gitlab.com/simonpunk/susfs4ksu.git
-          cp -fv susfs4ksu/kernel_patches/fs/* fs/
-          cp -fv susfs4ksu/kernel_patches/include/linux/* include/linux/
-          patch -p1 --forward < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-5.4.patch || true
-
-          if ! grep -q "susfs.o" fs/Makefile; then
-            echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
-          fi
-
           python3 - << 'KSU_KCFG'
           import re
 
@@ -156,34 +127,7 @@ jobs:
           KSU_KCFG
 
           python3 - << 'PYEOF'
-          import re, os
-
-          with open("include/linux/mount.h", "r") as f:
-              mh = f.read()
-          if "susfs_mnt_id_backup" not in mh:
-              mh = re.sub(
-                  r'(struct\s+vfsmount\s*\{)',
-                  r'\1\n#ifdef CONFIG_KSU_SUSFS\n\tu64 susfs_mnt_id_backup;\n#endif',
-                  mh,
-                  count=1
-              )
-              with open("include/linux/mount.h", "w") as f:
-                  f.write(mh)
-
-          with open("include/linux/fs.h", "r") as f:
-              fsh = f.read()
-          if "INODE_STATE_SUS_KSTAT" not in fsh:
-              sus_flags = """
-          #ifdef CONFIG_KSU_SUSFS
-          #define INODE_STATE_SUS_PATH BIT(24)
-          #define INODE_STATE_SUS_MOUNT BIT(25)
-          #define INODE_STATE_SUS_KSTAT BIT(26)
-          #define INODE_STATE_OPEN_REDIRECT BIT(27)
-          #endif
-          """
-              fsh = fsh.replace("#endif /* _LINUX_FS_H */", sus_flags + "\n#endif /* _LINUX_FS_H */")
-              with open("include/linux/fs.h", "w") as f:
-                  f.write(fsh)
+          import os
 
           init_file = "KernelSU-Next/kernel/core/init.c"
           if os.path.exists(init_file):
@@ -198,68 +142,6 @@ jobs:
                   ic = compat_se + "\n" + ic
                   with open(init_file, "w") as f:
                       f.write(ic)
-
-          bridge_c = "KernelSU-Next/kernel/susfs_compat_bridge.c"
-          with open(bridge_c, "w") as f:
-              f.write("""#include <linux/types.h>
-          #include <linux/sched.h>
-          #include <linux/cred.h>
-          #include <linux/uidgid.h>
-          #include <linux/path.h>
-          #include <linux/fs.h>
-
-          bool ksu_devpts_hook __weak = false;
-
-          int __weak path_umount(struct path *path, int flags)
-          {
-              return 0;
-          }
-
-          void __weak ksu_try_umount(uid_t uid, bool check_mnt, int flags)
-          {
-          }
-
-          bool __weak susfs_is_current_ksu_domain(void)
-          {
-              return uid_eq(current_uid(), GLOBAL_ROOT_UID);
-          }
-
-          bool __weak susfs_is_current_zygote_domain(void)
-          {
-              return false;
-          }
-
-          void __weak susfs_try_umount_all(uid_t uid)
-          {
-              ksu_try_umount(uid, false, 0);
-          }
-
-          int __weak ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos)
-          {
-              return 0;
-          }
-
-          int __weak ksu_handle_devpts(struct inode *inode)
-          {
-              return 0;
-          }
-
-          void __weak ksu_susfs_disable_sus_su(void)
-          {
-          }
-
-          void __weak ksu_susfs_enable_sus_su(void)
-          {
-          }
-          """)
-          for mkfile in ["KernelSU-Next/kernel/Kbuild", "KernelSU-Next/kernel/Makefile"]:
-              if os.path.exists(mkfile):
-                  with open(mkfile, "r") as f:
-                      kb = f.read()
-                  if "susfs_compat_bridge.o" not in kb:
-                      kb += "\nobj-y += susfs_compat_bridge.o\n"
-                      with open(mkfile, "w") as f:
-                          f.write(kb)
 
           with open("kernel/sys.c", "r") as f:
               code = f.read()
@@ -468,6 +350,9 @@ jobs:
           grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS)=" out/.config
           grep -q "^CONFIG_KSU=y" out/.config || (echo "FATAL: CONFIG_KSU is not y!" && exit 1)
           grep -q "^CONFIG_KSU_SUSFS=y" out/.config || (echo "FATAL: CONFIG_KSU_SUSFS is not y!" && exit 1)
+
+          # Install UAPI headers so KernelSU-Next preinit/runner.elf compiles cleanly
+          make O=out ARCH=arm64 headers_install
 
           rm -f out/kernel/config_data.gz out/kernel/configs.o
 
