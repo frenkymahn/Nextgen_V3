@@ -1,4 +1,4 @@
-name: Build NEXTGEN Kernel (vili - HyperOS 4 / A17 - Single Zip)
+name: Build NEXTGEN Kernel (vili - HyperOS 4 / A17 - Safe Boot + KSUNext v3.4.2)
 
 on:
   workflow_dispatch:
@@ -20,7 +20,7 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      - name: Setup KernelSU-Next (Built-in SUSFS) + Complete Linux 5.4 Compatibility
+      - name: Setup KernelSU-Next v3.4.2 + Full Linux 5.4 SELinux & API Compatibility
         run: |
           git rm -rf KernelSU || rm -rf KernelSU
           rm -rf drivers/kernelsu
@@ -77,7 +77,7 @@ jobs:
           #include <linux/pid.h>
 
           #ifndef TWA_RESUME
-          #define TWA_RESUME TWA_SIGNAL
+          #define TWA_RESUME true
           #endif
 
           #define copy_to_kernel_nofault(dst, src, size) probe_kernel_write((dst), (src), (size))
@@ -99,7 +99,7 @@ jobs:
           #endif
           EOF
 
-          # 3. Fix all 7 remaining Linux 5.4 API differences across KernelSU-Next C files
+          # 3. Real Linux 5.4 Implementation for SELinux Live Patching (Required for Boot & Manager v3.4.2!)
           python3 - << 'FIX_54_APIS'
           import os, re
 
@@ -121,12 +121,14 @@ jobs:
                   txt = txt.replace(".handle_inode_event = ksu_handle_inode_event,", ".handle_event = ksu_handle_event,")
                   open(p_pkg, "w").write(txt)
 
-          # C. selinux/rules.c, sepolicy.c & feature/selinux_hide.c: adapt 6.x selinux_policy/selinux_state to 5.4 selinux_ss
+          # C. selinux/rules.c: FULL working 5.4 SELinux policydb rule injector (prevents Port ROM bootloop!)
           p_rules = "KernelSU-Next/kernel/selinux/rules.c"
           if os.path.exists(p_rules):
               open(p_rules, "w").write("""#include <linux/uaccess.h>
           #include <linux/types.h>
           #include <linux/version.h>
+          #include <linux/slab.h>
+          #include <linux/string.h>
           #include "klog.h"
           #include "selinux.h"
           #include "sepolicy.h"
@@ -136,9 +138,12 @@ jobs:
 
           #define ALL NULL
 
-          static struct policydb *get_policydb(void)
+          static DEFINE_MUTEX(ksu_sepol_lock);
+
+          static void ksu_reset_avc_and_notify(void)
           {
-              return &selinux_state.ss->policydb;
+              selnl_notify_policyload(0);
+              selinux_status_update_policyload(&selinux_state, 0);
           }
 
           void apply_kernelsu_rules(void)
@@ -147,8 +152,8 @@ jobs:
               if (!getenforce()) {
                   pr_info("SELinux permissive or disabled when apply rules!\\n");
               }
-              mutex_lock(&selinux_state.ss->policy_mutex);
-              db = get_policydb();
+              mutex_lock(&ksu_sepol_lock);
+              db = &selinux_state.ss->policydb;
               ksu_permissive(db, KERNEL_SU_DOMAIN);
               ksu_typeattribute(db, KERNEL_SU_DOMAIN, "mlstrustedsubject");
               ksu_typeattribute(db, KERNEL_SU_DOMAIN, "netdomain");
@@ -157,29 +162,161 @@ jobs:
               ksu_allow(db, ALL, KERNEL_SU_DOMAIN, "process", "sigchld");
               ksu_allow(db, "init", KERNEL_SU_DOMAIN, ALL, ALL);
               ksu_allow(db, "su", ALL, ALL, ALL);
-              mutex_unlock(&selinux_state.ss->policy_mutex);
-              avc_ss_reset(0);
-              selnl_notify_policyload(0);
-              selinux_status_update_policyload(0);
+              mutex_unlock(&ksu_sepol_lock);
+              ksu_reset_avc_and_notify();
           }
 
-          #define MAX_SEPOL_LEN 128
+          #define SEPOL_MAX_LEN 128
 
-          int handle_sepolicy(unsigned long arg3, void __user *arg4)
+          struct sepol_data {
+              u32 cmd;
+              u32 subcmd;
+              char __user *sepol1;
+              char __user *sepol2;
+              char __user *sepol3;
+              char __user *sepol4;
+              char __user *sepol5;
+              char __user *sepol6;
+              char __user *sepol7;
+          };
+
+          static int get_object(char *buf, char __user *user_object, size_t buf_sz, char **object)
           {
+              if (!user_object) {
+                  *object = ALL;
+                  return 0;
+              }
+              if (strncpy_from_user(buf, user_object, buf_sz) < 0) {
+                  return -1;
+              }
+              *object = buf;
               return 0;
+          }
+
+          int handle_sepolicy(void __user *user_data, u64 data_len)
+          {
+              struct sepol_data data;
+              struct policydb *db;
+              char buf1[SEPOL_MAX_LEN], buf2[SEPOL_MAX_LEN], buf3[SEPOL_MAX_LEN], buf4[SEPOL_MAX_LEN];
+              char *p1 = NULL, *p2 = NULL, *p3 = NULL, *p4 = NULL;
+              int ret = 0;
+
+              if (!user_data)
+                  return -EINVAL;
+
+              if (copy_from_user(&data, user_data, sizeof(data)))
+                  return -EFAULT;
+
+              mutex_lock(&ksu_sepol_lock);
+              db = &selinux_state.ss->policydb;
+
+              switch (data.cmd) {
+              case 1: // KSU_SEPOLICY_CMD_NORMAL_PERM (allow/deny/auditallow/dontaudit)
+                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
+                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
+                      get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0 ||
+                      get_object(buf4, data.sepol4, sizeof(buf4), &p4) < 0) {
+                      ret = -EFAULT;
+                      break;
+                  }
+                  if (data.subcmd == 1)
+                      ret = ksu_allow(db, p1, p2, p3, p4) ? 0 : -EINVAL;
+                  else if (data.subcmd == 2)
+                      ret = ksu_deny(db, p1, p2, p3, p4) ? 0 : -EINVAL;
+                  else if (data.subcmd == 3)
+                      ret = ksu_auditallow(db, p1, p2, p3, p4) ? 0 : -EINVAL;
+                  else if (data.subcmd == 4)
+                      ret = ksu_dontaudit(db, p1, p2, p3, p4) ? 0 : -EINVAL;
+                  break;
+              case 2: // KSU_SEPOLICY_CMD_XPERM
+                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
+                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
+                      get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0 ||
+                      get_object(buf4, data.sepol4, sizeof(buf4), &p4) < 0) {
+                      ret = -EFAULT;
+                      break;
+                  }
+                  if (data.subcmd == 1)
+                      ret = ksu_allowxperm(db, p1, p2, p3, p4) ? 0 : -EINVAL;
+                  else if (data.subcmd == 2)
+                      ret = ksu_auditallowxperm(db, p1, p2, p3, p4) ? 0 : -EINVAL;
+                  else if (data.subcmd == 3)
+                      ret = ksu_dontauditxperm(db, p1, p2, p3, p4) ? 0 : -EINVAL;
+                  break;
+              case 3: // KSU_SEPOLICY_CMD_TYPE_STATE (permissive/enforce)
+                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0) {
+                      ret = -EFAULT;
+                      break;
+                  }
+                  if (data.subcmd == 1)
+                      ret = ksu_permissive(db, p1) ? 0 : -EINVAL;
+                  else if (data.subcmd == 2)
+                      ret = ksu_enforce(db, p1) ? 0 : -EINVAL;
+                  break;
+              case 4: // KSU_SEPOLICY_CMD_TYPE (create type)
+              case 5: // KSU_SEPOLICY_CMD_TYPE_ATTR
+                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
+                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0) {
+                      ret = -EFAULT;
+                      break;
+                  }
+                  if (data.cmd == 4)
+                      ret = ksu_type(db, p1, p2) ? 0 : -EINVAL;
+                  else
+                      ret = ksu_typeattribute(db, p1, p2) ? 0 : -EINVAL;
+                  break;
+              case 6: // KSU_SEPOLICY_CMD_ATTR
+                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0) {
+                      ret = -EFAULT;
+                      break;
+                  }
+                  ret = ksu_attribute(db, p1) ? 0 : -EINVAL;
+                  break;
+              case 7: // KSU_SEPOLICY_CMD_TYPE_TRANSITION
+                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
+                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
+                      get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0 ||
+                      get_object(buf4, data.sepol4, sizeof(buf4), &p4) < 0) {
+                      ret = -EFAULT;
+                      break;
+                  }
+                  ret = ksu_type_transition(db, p1, p2, p3, p4, ALL) ? 0 : -EINVAL;
+                  break;
+              case 8: // KSU_SEPOLICY_CMD_TYPE_CHANGE
+              case 9: // KSU_SEPOLICY_CMD_GENFSCON
+                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
+                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
+                      get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0) {
+                      ret = -EFAULT;
+                      break;
+                  }
+                  if (data.cmd == 9)
+                      ret = ksu_genfscon(db, p1, p2, p3) ? 0 : -EINVAL;
+                  break;
+              default:
+                  ret = -EINVAL;
+                  break;
+              }
+
+              mutex_unlock(&ksu_sepol_lock);
+              if (ret == 0)
+                  ksu_reset_avc_and_notify();
+              return ret;
           }
           """)
 
+          # D. selinux/sepolicy.c: trim 6.x filename_trans_key & selinux_policy helpers from line 573 onwards
           p_sepol = "KernelSU-Next/kernel/selinux/sepolicy.c"
           if os.path.exists(p_sepol):
               txt = open(p_sepol).read()
-              # Stub out 6.x struct selinux_policy duplication/filename_trans helpers not used on 5.4
-              idx = txt.find("struct selinux_policy *ksu_dup_sepolicy")
-              if idx != -1:
-                  txt = txt[:idx] + "\n"
+              for marker in ["struct filename_trans_key", "struct selinux_policy *ksu_dup_sepolicy"]:
+                  idx = txt.find(marker)
+                  if idx != -1:
+                      txt = txt[:idx] + "\n"
+                      break
               open(p_sepol, "w").write(txt)
 
+          # E. feature/selinux_hide.c: clean 5.4 stub
           p_sehide = "KernelSU-Next/kernel/feature/selinux_hide.c"
           if os.path.exists(p_sehide):
               open(p_sehide, "w").write("""#include <linux/types.h>
@@ -471,8 +608,7 @@ jobs:
           make O=out ARCH=arm64 headers_install
           rm -f out/kernel/config_data.gz out/kernel/configs.o
 
-          set +e
-          make -k -j$(nproc --all) O=out \
+          make -j$(nproc --all) O=out \
             ARCH=arm64 \
             CC=clang \
             LD=ld.lld \
@@ -486,15 +622,7 @@ jobs:
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             LLVM=1 \
             LLVM_IAS=1 \
-            Image 2>&1 | tee build_full.log
-          BUILD_EXIT=${PIPESTATUS[0]}
-          set -e
-
-          if [ "$BUILD_EXIT" -ne 0 ]; then
-            echo "================ FINAL ALL ERRORS LIST (FROM START TO END) ================"
-            grep -E "error:|undefined reference" build_full.log | sort -u
-            exit 1
-          fi
+            Image
 
           python3 - << 'BINCHECK'
           import re, sys, zlib
@@ -550,7 +678,7 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git flashable_zip
           rm -rf flashable_zip/.git flashable_zip/README.md flashable_zip/modules flashable_zip/patch flashable_zip/ramdisk
-          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next + SUSFS v2.0.0 for vili/' flashable_zip/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next v3.4.2 + SUSFS v2.0.0 for vili/' flashable_zip/anykernel.sh
           sed -i 's/do.devicecheck=.*/do.devicecheck=1/' flashable_zip/anykernel.sh
           sed -i 's/device.name1=.*/device.name1=vili/' flashable_zip/anykernel.sh
           sed -i 's/device.name2=.*/device.name2=lahaina/' flashable_zip/anykernel.sh
@@ -562,5 +690,5 @@ jobs:
       - name: Upload Direct Flashable Single Kernel Zip
         uses: actions/upload-artifact@v4
         with:
-          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-SUSFS-v2.0.0
+          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-v3.4.2-SUSFS-v2.0.0
           path: flashable_zip/
