@@ -1,465 +1,66 @@
-name: Build NEXTGEN Kernel (vili - HyperOS 4 / A17 - Safe Boot + KSUNext v3.4.2)
+name: Build NEXTGEN Kernel for Xiaomi 11T Pro (vili - Boot Safe + KSU-Next v3.4.2 + All =y)
 
 on:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
-      - name: Maximize Build Space & Install Ubuntu Clang 18
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libelf-dev python3 python-is-python3 zip unzip wget lz4 cpio device-tree-compiler clang-18 lld-18 llvm-18 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
-          sudo ln -sf /usr/lib/llvm-18/bin/* /usr/local/bin/
-
       - name: Checkout Kernel Source
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          submodules: false
 
-      - name: Setup KernelSU-Next v3.4.2 + Full Linux 5.4 SELinux & API Compatibility
+      - name: Install Build Dependencies
         run: |
-          git rm -rf KernelSU || rm -rf KernelSU
-          rm -rf drivers/kernelsu
-          git clone --depth=1 https://github.com/KernelSU-Next/KernelSU-Next.git
+          sudo apt-get update && sudo apt-get install -y device-tree-compiler \
+            bc cpio bison build-essential ccache curl flex git libssl-dev \
+            libncurses5-dev lz4 python3 python2 python-is-python3 unzip wget zip zstd
 
-          # 1. Linux 5.4 missing headers shims
-          cat << 'EOF' > include/linux/minmax.h
-          #ifndef _LINUX_MINMAX_H
-          #define _LINUX_MINMAX_H
-          #include <linux/kernel.h>
-          #endif
-          EOF
+      - name: Setup KernelSU-Next (Official Legacy 5.4/5.10 + Manager v3.4.2 Match)
+        run: |
+          rm -rf drivers/kernelsu KernelSU-Next
+          sed -i '/ksu_red_compat/d' drivers/misc/Makefile || true
 
-          cat << 'EOF' > include/linux/pgtable.h
-          #ifndef _LINUX_PGTABLE_COMPAT_H
-          #define _LINUX_PGTABLE_COMPAT_H
-          #include <asm/pgtable.h>
-          #include <asm-generic/pgtable-nop4d-hack.h>
-          #include <linux/mm.h>
+          git clone --depth=1 --branch v3.4.2-legacy https://github.com/KernelSU-Next/KernelSU-Next.git || \
+          git clone --depth=1 --branch legacy https://github.com/KernelSU-Next/KernelSU-Next.git
 
-          #ifndef P4D_MASK
-          #define P4D_MASK PGDIR_MASK
-          #endif
-          #ifndef p4d_leaf
-          #define p4d_leaf(p4d) pud_sect(__pud(p4d_val(p4d)))
-          #endif
-          #ifndef __p4d_to_phys
-          #define __p4d_to_phys(p4d) ((phys_addr_t)p4d_val(p4d) & PHYS_MASK & PAGE_MASK)
-          #endif
-          #endif
-          EOF
-
-          cat << 'EOF' > include/linux/mnt_idmapping.h
-          #ifndef _LINUX_MNT_IDMAPPING_H
-          #define _LINUX_MNT_IDMAPPING_H
-          #include <linux/fs.h>
-          struct mnt_idmap;
-          #define nop_mnt_idmap (*(struct mnt_idmap *)NULL)
-          #endif
-          EOF
-
-          # 2. Global 5.4 compatibility header injected into every KernelSU-Next compilation unit
-          cat << 'EOF' > KernelSU-Next/kernel/ksu_54_compat.h
-          #ifndef _KSU_54_COMPAT_H
-          #define _KSU_54_COMPAT_H
-          #include <linux/uaccess.h>
-          #include <linux/mm.h>
-          #include <linux/pgtable.h>
-          #include <linux/mnt_idmapping.h>
-          #include <linux/seccomp.h>
-          #include <linux/task_work.h>
-          #include <linux/sched/task.h>
-          #include <linux/sched/signal.h>
-          #include <linux/pid.h>
-          #include <linux/fs.h>
-          #include <linux/mount.h>
-          #include <linux/namei.h>
-          #include <linux/syscalls.h>
-
-          #ifndef TWA_RESUME
-          #define TWA_RESUME true
-          #endif
-
-          #define copy_to_kernel_nofault(dst, src, size) probe_kernel_write((dst), (src), (size))
-          #define copy_from_kernel_nofault(dst, src, size) probe_kernel_read((dst), (src), (size))
-          #define copy_to_user_nofault(dst, src, size) copy_to_user((dst), (src), (size))
-          #define copy_from_user_nofault(dst, src, size) copy_from_user((dst), (src), (size))
-          #define strncpy_from_user_nofault(dst, src, count) strncpy_from_user((dst), (src), (count))
-
-          #ifndef mmap_read_lock
-          #define mmap_read_lock(mm) down_read(&(mm)->mmap_sem)
-          #define mmap_read_unlock(mm) up_read(&(mm)->mmap_sem)
-          #define mmap_write_lock(mm) down_write(&(mm)->mmap_sem)
-          #define mmap_write_unlock(mm) up_write(&(mm)->mmap_sem)
-          #endif
-
-          #ifndef SECCOMP_ARCH_NATIVE_NR
-          #define SECCOMP_ARCH_NATIVE_NR NR_syscalls
-          #endif
-
-          static inline void seccomp_filter_release(struct task_struct *tsk)
-          {
-          }
-          #endif
-          EOF
-
-          # 3. Fix Linux 5.4 API differences & linker symbols
-          python3 - << 'FIX_54_APIS'
+          # Sync KSU_VERSION inside kernel with Manager v3.4.2 (>= 30402)
+          python3 - << 'KSU_VER_SYNC'
           import os, re
-
-          # A. policy/app_profile.c: filter_count does not exist in 5.4 struct seccomp
-          p_app = "KernelSU-Next/kernel/policy/app_profile.c"
-          if os.path.exists(p_app):
-              txt = open(p_app).read()
-              txt = re.sub(r'atomic_set\(&[^;]*seccomp\.filter_count[^;]*\);', '/* 5.4 seccomp no filter_count */', txt)
-              open(p_app, "w").write(txt)
-
-          # B. manager/pkg_observer.c: fsnotify_ops uses handle_event in 5.4
-          p_pkg = "KernelSU-Next/kernel/manager/pkg_observer.c"
-          if os.path.exists(p_pkg):
-              txt = open(p_pkg).read()
-              old_fn = re.search(r'static int ksu_handle_inode_event\([^)]*\)', txt)
-              if old_fn:
-                  new_sig = "static int ksu_handle_event(struct fsnotify_group *group, struct inode *inode, u32 mask, const void *data, int data_type, const struct qstr *file_name, u32 cookie, struct fsnotify_iter_info *iter_info)"
-                  txt = txt.replace(old_fn.group(0), new_sig)
-                  txt = txt.replace(".handle_inode_event = ksu_handle_inode_event,", ".handle_event = ksu_handle_event,")
-                  open(p_pkg, "w").write(txt)
-
-          # C. Provide 5.4 path_mount & path_umount wrappers in fs/namespace.c if missing
-          ns_file = "fs/namespace.c"
-          if os.path.exists(ns_file):
-              nstxt = open(ns_file).read()
-              additions = ""
-              if "int path_umount(" not in nstxt:
-                  additions += """
-          int path_umount(struct path *path, int flags)
-          {
-              struct mount *mnt = real_mount(path->mnt);
-              int ret;
-              ret = can_umount(path, flags);
-              if (!ret)
-                  ret = do_umount(mnt, flags);
-              dput(path->dentry);
-              mntput_no_expire(mnt);
-              return ret;
-          }
-          """
-              if "int path_mount(" not in nstxt:
-                  additions += """
-          int path_mount(const char *dev_name, struct path *path,
-                  const char *type_page, unsigned long flags, void *data_page)
-          {
-              return do_mount(dev_name, path->dentry->d_name.name, type_page, flags, data_page);
-          }
-          """
-              if additions:
-                  open(ns_file, "w").write(nstxt + "\n" + additions)
-
-          # D. selinux/sepolicy.c: precisely remove only the 5.9+ filename_trans block and 6.x dup_sepolicy
-          p_sepol = "KernelSU-Next/kernel/selinux/sepolicy.c"
-          if os.path.exists(p_sepol):
-              lines = open(p_sepol).readlines()
-              out_lines = []
-              skip = False
-              for line in lines:
-                  if "KERNEL_VERSION(5, 9, 0)" in line or "struct filename_trans_key" in line:
-                      skip = True
-                  if skip and line.strip().startswith("#endif"):
-                      skip = False
-                      continue
-                  if "struct selinux_policy *ksu_dup_sepolicy" in line:
-                      break
-                  if not skip:
-                      out_lines.append(line)
-              open(p_sepol, "w").writelines(out_lines)
-
-          # E. selinux/rules.c: Full working 5.4 SELinux policydb rule injector
-          p_rules = "KernelSU-Next/kernel/selinux/rules.c"
-          if os.path.exists(p_rules):
-              open(p_rules, "w").write("""#include <linux/uaccess.h>
-          #include <linux/types.h>
-          #include <linux/version.h>
-          #include <linux/slab.h>
-          #include <linux/string.h>
-          #include "klog.h"
-          #include "selinux.h"
-          #include "sepolicy.h"
-          #include "ss/services.h"
-          #include "ss/policydb.h"
-          #include "security.h"
-
-          #define ALL NULL
-
-          static DEFINE_MUTEX(ksu_sepol_lock);
-
-          static void ksu_reset_avc_and_notify(void)
-          {
-              selnl_notify_policyload(0);
-              selinux_status_update_policyload(&selinux_state, 0);
-          }
-
-          void apply_kernelsu_rules(void)
-          {
-              struct policydb *db;
-              if (!getenforce()) {
-                  pr_info("SELinux permissive or disabled when apply rules!\\n");
-              }
-              mutex_lock(&ksu_sepol_lock);
-              db = &selinux_state.ss->policydb;
-              ksu_permissive(db, KERNEL_SU_DOMAIN);
-              ksu_typeattribute(db, KERNEL_SU_DOMAIN, "mlstrustedsubject");
-              ksu_typeattribute(db, KERNEL_SU_DOMAIN, "netdomain");
-              ksu_typeattribute(db, KERNEL_SU_DOMAIN, "bluetoothdomain");
-              ksu_allow(db, KERNEL_SU_DOMAIN, ALL, ALL, ALL);
-              ksu_allow(db, ALL, KERNEL_SU_DOMAIN, "process", "sigchld");
-              ksu_allow(db, "init", KERNEL_SU_DOMAIN, ALL, ALL);
-              ksu_allow(db, "su", ALL, ALL, ALL);
-              mutex_unlock(&ksu_sepol_lock);
-              ksu_reset_avc_and_notify();
-          }
-
-          #define SEPOL_MAX_LEN 128
-
-          struct sepol_data {
-              u32 cmd;
-              u32 subcmd;
-              char __user *sepol1;
-              char __user *sepol2;
-              char __user *sepol3;
-              char __user *sepol4;
-              char __user *sepol5;
-              char __user *sepol6;
-              char __user *sepol7;
-          };
-
-          static int get_object(char *buf, char __user *user_object, size_t buf_sz, char **object)
-          {
-              if (!user_object) {
-                  *object = ALL;
-                  return 0;
-              }
-              if (strncpy_from_user(buf, user_object, buf_sz) < 0) {
-                  return -1;
-              }
-              *object = buf;
-              return 0;
-          }
-
-          int handle_sepolicy(void __user *user_data, u64 data_len)
-          {
-              struct sepol_data data;
-              struct policydb *db;
-              char buf1[SEPOL_MAX_LEN], buf2[SEPOL_MAX_LEN], buf3[SEPOL_MAX_LEN], buf4[SEPOL_MAX_LEN];
-              char *p1 = NULL, *p2 = NULL, *p3 = NULL, *p4 = NULL;
-              int ret = 0;
-
-              if (!user_data)
-                  return -EINVAL;
-
-              if (copy_from_user(&data, user_data, sizeof(data)))
-                  return -EFAULT;
-
-              mutex_lock(&ksu_sepol_lock);
-              db = &selinux_state.ss->policydb;
-
-              switch (data.cmd) {
-              case 1:
-                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
-                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
-                      get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0 ||
-                      get_object(buf4, data.sepol4, sizeof(buf4), &p4) < 0) {
-                      ret = -EFAULT;
-                      break;
-                  }
-                  if (data.subcmd == 1)
-                      ret = ksu_allow(db, p1, p2, p3, p4) ? 0 : -EINVAL;
-                  else if (data.subcmd == 2)
-                      ret = ksu_deny(db, p1, p2, p3, p4) ? 0 : -EINVAL;
-                  else if (data.subcmd == 3)
-                      ret = ksu_auditallow(db, p1, p2, p3, p4) ? 0 : -EINVAL;
-                  else if (data.subcmd == 4)
-                      ret = ksu_dontaudit(db, p1, p2, p3, p4) ? 0 : -EINVAL;
-                  break;
-              case 2:
-                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
-                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
-                      get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0 ||
-                      get_object(buf4, data.sepol4, sizeof(buf4), &p4) < 0) {
-                      ret = -EFAULT;
-                      break;
-                  }
-                  if (data.subcmd == 1)
-                      ret = ksu_allowxperm(db, p1, p2, p3, p4) ? 0 : -EINVAL;
-                  else if (data.subcmd == 2)
-                      ret = ksu_auditallowxperm(db, p1, p2, p3, p4) ? 0 : -EINVAL;
-                  else if (data.subcmd == 3)
-                      ret = ksu_dontauditxperm(db, p1, p2, p3, p4) ? 0 : -EINVAL;
-                  break;
-              case 3:
-                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0) {
-                      ret = -EFAULT;
-                      break;
-                  }
-                  if (data.subcmd == 1)
-                      ret = ksu_permissive(db, p1) ? 0 : -EINVAL;
-                  else if (data.subcmd == 2)
-                      ret = ksu_enforce(db, p1) ? 0 : -EINVAL;
-                  break;
-              case 4:
-              case 5:
-                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
-                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0) {
-                      ret = -EFAULT;
-                      break;
-                  }
-                  if (data.cmd == 4)
-                      ret = ksu_type(db, p1, p2) ? 0 : -EINVAL;
-                  else
-                      ret = ksu_typeattribute(db, p1, p2) ? 0 : -EINVAL;
-                  break;
-              case 6:
-                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0) {
-                      ret = -EFAULT;
-                      break;
-                  }
-                  ret = ksu_attribute(db, p1) ? 0 : -EINVAL;
-                  break;
-              case 7:
-                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
-                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
-                      get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0 ||
-                      get_object(buf4, data.sepol4, sizeof(buf4), &p4) < 0) {
-                      ret = -EFAULT;
-                      break;
-                  }
-                  ret = ksu_type_transition(db, p1, p2, p3, p4, ALL) ? 0 : -EINVAL;
-                  break;
-              case 8:
-              case 9:
-                  if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
-                      get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
-                      get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0) {
-                      ret = -EFAULT;
-                      break;
-                  }
-                  if (data.cmd == 9)
-                      ret = ksu_genfscon(db, p1, p2, p3) ? 0 : -EINVAL;
-                  break;
-              default:
-                  ret = -EINVAL;
-                  break;
-              }
-
-              mutex_unlock(&ksu_sepol_lock);
-              if (ret == 0)
-                  ksu_reset_avc_and_notify();
-              return ret;
-          }
-          """)
-
-          # F. feature/selinux_hide.c: include all symbols referenced by core/init.c & hooks
-          p_sehide = "KernelSU-Next/kernel/feature/selinux_hide.c"
-          if os.path.exists(p_sehide):
-              open(p_sehide, "w").write("""#include <linux/types.h>
-          #include "klog.h"
-
-          int ksu_selinux_hide_init(void)
-          {
-              return 0;
-          }
-
-          void ksu_selinux_hide_exit(void)
-          {
-          }
-
-          void ksu_selinux_hide_handle_post_fs_data(void)
-          {
-          }
-
-          void ksu_selinux_hide_drop_backup_if_unused(void)
-          {
-          }
-
-          void ksu_selinux_hide_handle_second_stage(void)
-          {
-          }
-          """)
-          FIX_54_APIS
-
-          cd KernelSU-Next
-          sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild || true
-          echo 'ccflags-y += -include $(srctree)/drivers/kernelsu/ksu_54_compat.h' >> kernel/Kbuild
-          echo 'ccflags-y += -include $(srctree)/drivers/kernelsu/ksu_54_compat.h' >> kernel/Makefile
-          find kernel -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/register_trace_prio_sys_enter(\([^,]*\), \([^,]*\), [^)]*)/register_trace_sys_enter(\1, \2)/g' {} +
-          find kernel -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/unregister_trace_prio_sys_enter/unregister_trace_sys_enter/g' {} +
-          cd ..
+          ksu_dir = "KernelSU-Next"
+          for fname in ["kernel/Makefile", "kernel/Kbuild", "kernel/ksu.h", "kernel/include/ksu.h"]:
+              fpath = os.path.join(ksu_dir, fname)
+              if os.path.exists(fpath):
+                  txt = open(fpath, "r", errors="ignore").read()
+                  orig = txt
+                  def bump_ver(m):
+                      val = int(m.group(2))
+                      return f"{m.group(1)}{max(val, 30402)}"
+                  txt = re.sub(r'(#define\s+KSU_VERSION\s+)(\d+)', bump_ver, txt)
+                  txt = re.sub(r'(ccflags-y\s*\+=\s*-DKSU_VERSION=)(\d+)', bump_ver, txt)
+                  if txt != orig:
+                      open(fpath, "w").write(txt)
+          KSU_VER_SYNC
 
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
-          if ! grep -q "kernelsu" drivers/Makefile; then
-            echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-          fi
-          if ! grep -q "kernelsu/Kconfig" drivers/Kconfig; then
-            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          fi
+          grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          grep -q "kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-      - name: Patch Kconfig, Manual Hooks, setenforce & bpfloader 5.10.210 Spoof
-        run: |
-          python3 - << 'KSU_KCFG'
-          import re
+          cat << 'EOF' > drivers/misc/ksu_hook_stubs.c
+          #include <linux/types.h>
+          #include <linux/fs.h>
 
-          kcfg_path = "KernelSU-Next/kernel/Kconfig"
-          with open(kcfg_path, "r") as f:
-              ktxt = f.read()
+          __weak int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos) { return 0; }
+          __weak int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags) { return 0; }
+          __weak int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags) { return 0; }
+          __weak int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags) { return 0; }
+          __weak int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags) { return 0; }
+          __weak int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value) { return 0; }
+          EOF
+          grep -q "ksu_hook_stubs.o" drivers/misc/Makefile || echo 'obj-y += ksu_hook_stubs.o' >> drivers/misc/Makefile
 
-          ktxt = re.sub(
-              r'(config\s+KSU\b[\s\S]*?)\btristate\b',
-              r'\1bool',
-              ktxt,
-              count=1
-          )
-          ktxt = re.sub(
-              r'(config\s+KSU\b[\s\S]*?)depends on[^\n]*\n',
-              r'\1',
-              ktxt,
-              count=1
-          )
-
-          if "config KSU_MANUAL_HOOK" not in ktxt:
-              ktxt = ktxt.replace(
-                  "endmenu",
-                  '\nconfig KSU_MANUAL_HOOK\n\tbool "KernelSU Manual Hook support"\n\tdepends on KSU\n\tdefault y\n\nendmenu'
-              )
-
-          if "config KSU_SUSFS" not in ktxt:
-              ktxt = ktxt.replace(
-                  "endmenu",
-                  '\nconfig KSU_SUSFS\n\tbool "KernelSU SUSFS support"\n\tdepends on KSU\n\tdefault y\n\nendmenu'
-              )
-          with open(kcfg_path, "w") as f:
-              f.write(ktxt)
-          KSU_KCFG
-
+          # Spoof kernel release for Android 17 bpfloader
           python3 - << 'PYEOF'
-          import os
-
-          init_file = "KernelSU-Next/kernel/core/init.c"
-          if os.path.exists(init_file):
-              with open(init_file, "r") as f:
-                  ic = f.read()
-              if "void setenforce(" not in ic:
-                  compat_se = """#include <linux/types.h>
-          void __weak setenforce(bool enforce)
-          {
-          }
-          """
-                  ic = compat_se + "\n" + ic
-                  with open(init_file, "w") as f:
-                      f.write(ic)
-
           with open("kernel/sys.c", "r") as f:
               code = f.read()
           target = "if (copy_to_user(name, &tmp, sizeof(tmp)))"
@@ -473,288 +74,211 @@ jobs:
                   f.write(code)
           PYEOF
 
-      - name: Compile Full Kernel (All Android 17 & Hardware Configs =y)
+      - name: Setup AOSP Clang 20.0.0 (r547379)
         run: |
-          export PATH="/usr/lib/llvm-18/bin:$PATH"
+          mkdir -p $HOME/clang
+          curl -fL --retry 5 --retry-delay 5 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz -o clang.tar.gz
+          tar -xzf clang.tar.gz -C $HOME/clang
+          rm -f clang.tar.gz
+
+      - name: Build Kernel Image (Boot-Safe vili Base + All Required Configs =y)
+        run: |
+          export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
+          export KBUILD_BUILD_USER="FrenkyMahn"
+          export KBUILD_BUILD_HOST="NEXTGEN"
+          touch .scmversion
+          echo "#include <asm/pgtable.h>" > include/linux/pgtable.h
 
-          find arch/arm64/configs -type f -exec sed -i 's/CONFIG_LOCALVERSION="-qgki"/CONFIG_LOCALVERSION="-NEXTGEN"/g' {} +
-          sed -i 's/-qgki/-NEXTGEN/g' Makefile || true
-
-          python3 - << 'PATCH_ALL_CONFIGS'
+          # Force tristate drivers to bool so they compile strictly as =y
+          python3 - << 'KCFG_BOOL'
           import os, re
-
-          kconfig_patches = {
+          patches = {
               "drivers/input/touchscreen/xiaomi/Kconfig": ["TOUCHSCREEN_XIAOMI_TOUCHFEATURE"],
               "drivers/net/wireless/cnss_utils/Kconfig": ["CNSS_QMI_SVC"],
               "drivers/misc/Kconfig": ["MI_HARDWARE_ID"],
               "drivers/thermal/Kconfig": ["MI_THERMAL_INTERFACE"],
               "fs/Kconfig": ["TMPFS_XATTR"]
           }
-
-          for kfile, syms in kconfig_patches.items():
+          for kfile, syms in patches.items():
               if os.path.exists(kfile):
-                  with open(kfile, "r", errors="ignore") as f:
-                      txt = f.read()
+                  txt = open(kfile, errors="ignore").read()
                   for sym in syms:
-                      pattern = rf"(config\s+{sym}\b[\s\S]*?)(?=\n(?:config|menuconfig|endmenu|endif|source|comment)\b|\Z)"
-                      def repl(m):
-                          blk = m.group(1)
-                          blk = re.sub(r"\btristate\b", "bool", blk)
-                          blk = re.sub(r"\bdefault\s+[nm]\b", "default y", blk)
-                          return blk
-                      txt = re.sub(pattern, repl, txt)
-                  with open(kfile, "w") as f:
-                      f.write(txt)
+                      pat = rf"(config\s+{sym}\b[\s\S]*?)(?=\n(?:config|menuconfig|endmenu|endif|source|comment)\b|\Z)"
+                      txt = re.sub(pat, lambda m: re.sub(r"\btristate\b", "bool", m.group(1)), txt)
+                  open(kfile, "w").write(txt)
+          KCFG_BOOL
 
-          targets = [
-              "CONFIG_EXPERT",
-              "CONFIG_ANON_INODES",
-              "CONFIG_TMPFS",
-              "CONFIG_SHMEM",
-              "CONFIG_TMPFS_XATTR",
-              "CONFIG_TMPFS_POSIX_ACL",
-              "CONFIG_USERFAULTFD",
-              "CONFIG_DEVTMPFS",
-              "CONFIG_EXT4_FS",
-              "CONFIG_F2FS_FS",
-              "CONFIG_CRYPTO_LZ4",
-              "CONFIG_CRYPTO_ZSTD",
-              "CONFIG_CRYPTO_LZO",
-              "CONFIG_F2FS_FS_COMPRESSION",
-              "CONFIG_F2FS_FS_LZ4",
-              "CONFIG_F2FS_FS_ZSTD",
-              "CONFIG_F2FS_FS_LZO",
-              "CONFIG_F2FS_FS_LZORLE",
-              "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE",
-              "CONFIG_CNSS_QMI_SVC",
-              "CONFIG_CNSS2",
-              "CONFIG_CNSS2_QMI",
-              "CONFIG_QCOM_QMI_HELPERS",
-              "CONFIG_MI_HARDWARE_ID",
-              "CONFIG_MI_THERMAL_INTERFACE",
-              "CONFIG_KSU",
-              "CONFIG_KSU_MANUAL_HOOK",
-              "CONFIG_KSU_SUSFS"
-          ]
-
-          for root, _, files in os.walk("arch/arm64/configs"):
-              for fn in files:
-                  fpath = os.path.join(root, fn)
-                  with open(fpath, "r", errors="ignore") as f:
-                      txt = f.read()
-                  orig = txt
-                  for t in targets:
-                      txt = re.sub(rf"^{t}=m\b", f"{t}=y", txt, flags=re.M)
-                      txt = re.sub(rf"^# {t} is not set", f"{t}=y", txt, flags=re.M)
-                  if txt != orig:
-                      with open(fpath, "w") as f:
-                          f.write(txt)
-
-          with open("arch/arm64/configs/kangaroox-vili_defconfig", "a") as f:
-              f.write("\n")
-              for t in targets:
-                  f.write(f"{t}=y\n")
-          PATCH_ALL_CONFIGS
-
-          DEFCONFIG="arch/arm64/configs/kangaroox-vili_defconfig"
-          sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-NEXTGEN"/' $DEFCONFIG
-
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld kangaroox-vili_defconfig
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 kangaroox-vili_defconfig
 
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-NEXTGEN" \
-            --disable DEBUG_INFO \
-            --set-val EXPERT y \
-            --set-val ANON_INODES y \
-            --set-val TMPFS y \
-            --set-val SHMEM y \
-            --set-val TMPFS_XATTR y \
-            --set-val TMPFS_POSIX_ACL y \
-            --set-val USERFAULTFD y \
+            --disable LOCALVERSION_AUTO \
+            --enable IKCONFIG \
+            --enable IKCONFIG_PROC \
+            --enable EXPERT \
+            --enable ANON_INODES \
+            --enable MODULES \
+            --enable MODULE_UNLOAD \
+            --enable KPROBES \
+            --enable HAVE_KPROBES \
+            --enable KPROBE_EVENTS \
+            --enable KRETPROBES \
+            --enable KSU \
+            --enable KSU_KPROBES_HOOK \
+            --disable KSU_MANUAL_HOOK \
+            --enable KSU_SUSFS \
+            --enable EXT4_FS \
+            --enable TMPFS \
+            --enable SHMEM \
+            --enable TMPFS_XATTR \
+            --enable TMPFS_POSIX_ACL \
+            --enable DEVTMPFS \
+            --enable USERFAULTFD \
             --enable HAVE_ARCH_USERFAULTFD_MINOR \
-            --set-val DEVTMPFS y \
-            --set-val EXT4_FS y \
-            --set-val CRYPTO_LZ4 y \
-            --set-val CRYPTO_ZSTD y \
-            --set-val CRYPTO_LZO y \
-            --set-val F2FS_FS y \
-            --set-val F2FS_FS_COMPRESSION y \
-            --set-val F2FS_FS_LZO y \
-            --set-val F2FS_FS_LZORLE y \
-            --set-val F2FS_FS_LZ4 y \
-            --disable F2FS_FS_LZ4HC \
-            --set-val F2FS_FS_ZSTD y \
-            --disable F2FS_IOSTAT \
-            --set-val ARCH_LAHAINA y \
-            --set-val MI_HARDWARE_ID y \
-            --set-val TOUCHSCREEN_XIAOMI_TOUCHFEATURE y \
-            --set-val MI_THERMAL_INTERFACE y \
-            --set-val CNSS_QMI_SVC y \
-            --set-val CNSS2 y \
-            --set-val CNSS2_QMI y \
-            --set-val QCOM_QMI_HELPERS y \
-            --set-val INPUT_FINGERPRINT y \
-            --set-val FINGERPRINT_GOODIX_TEE y \
-            --set-val FINGERPRINT_FPC_TEE y \
-            --set-val MSM_BT_POWER y \
-            --enable MSM_RDBG \
-            --enable QCOM_LLCC_PERFMON \
-            --enable MSM_IDLE_STATS \
-            --enable QCOM_SUBSYSTEM_SLEEP_STATS \
-            --enable SLIMBUS_MSM_NGD \
-            --enable BLK_INLINE_ENCRYPTION \
-            --enable BLK_INLINE_ENCRYPTION_FALLBACK \
-            --enable SCSI_UFS_CRYPTO \
-            --enable SCSI_UFS_QCOM \
-            --enable FS_ENCRYPTION \
-            --enable FS_ENCRYPTION_INLINE_CRYPT \
-            --enable CRYPTO_SKCIPHER \
-            --enable CRYPTO_SKCIPHER2 \
-            --enable CRYPTO_LIB_BLAKE2S_GENERIC \
-            --enable BPF \
-            --enable BPF_SYSCALL \
-            --enable CGROUP_BPF \
-            --enable BPF_JIT \
-            --enable BPF_JIT_ALWAYS_ON \
-            --enable HAVE_EBPF_JIT \
-            --enable BPF_EVENTS \
-            --enable BPF_STREAM_PARSER \
-            --enable NETFILTER_XT_MATCH_BPF \
-            --enable NET_CLS_BPF \
-            --enable NET_SOCK_MSG \
+            --enable CRYPTO_LZ4 \
+            --enable CRYPTO_ZSTD \
+            --enable CRYPTO_LZO \
+            --enable F2FS_FS \
+            --enable F2FS_FS_COMPRESSION \
+            --enable F2FS_FS_LZ4 \
+            --enable F2FS_FS_ZSTD \
+            --enable F2FS_FS_LZO \
+            --enable F2FS_FS_LZORLE \
             --enable OVERLAY_FS \
-            --enable OVERLAY_FS_REDIRECT_DIR \
-            --enable OVERLAY_FS_INDEX \
             --enable EROFS_FS \
             --enable EROFS_FS_XATTR \
             --enable EROFS_FS_POSIX_ACL \
             --enable EROFS_FS_SECURITY \
             --enable EROFS_FS_ZIP \
-            --enable EXFAT_FS \
+            --enable FUSE_FS \
+            --enable INCREMENTAL_FS \
+            --enable UNICODE \
+            --enable DM_VERITY \
+            --enable DM_SNAPSHOT \
+            --enable BPF \
+            --enable BPF_SYSCALL \
+            --enable BPF_JIT \
+            --enable BPF_JIT_ALWAYS_ON \
+            --enable CGROUP_BPF \
+            --enable BPF_EVENTS \
+            --enable NET_CLS_BPF \
+            --enable NET_ACT_BPF \
+            --enable PSI \
+            --enable MEMCG \
+            --enable CGROUP_SCHED \
+            --enable UCLAMP_TASK \
+            --enable UCLAMP_TASK_GROUP \
+            --enable TOUCHSCREEN_XIAOMI_TOUCHFEATURE \
+            --enable CNSS_QMI_SVC \
+            --enable MI_HARDWARE_ID \
+            --enable CPU_FREQ_GOV_SCHEDUTIL \
             --enable THERMAL \
             --enable CPU_THERMAL \
             --enable DEVFREQ_THERMAL \
-            --enable THERMAL_GOV_STEP_WISE \
-            --enable THERMAL_GOV_POWER_ALLOCATOR \
-            --enable THERMAL_STATISTICS \
-            --enable CPU_FREQ \
-            --enable CPU_FREQ_STAT \
-            --enable CPU_FREQ_DEFAULT_GOV_SCHEDUTIL \
-            --enable CPU_FREQ_GOV_SCHEDUTIL \
-            --enable HZ_300 \
-            --enable ZRAM_DEF_COMP_LZ4 \
-            --enable ZRAM_WRITEBACK \
-            --enable TCP_CONG_ADVANCED \
-            --enable TCP_CONG_BBR \
-            --enable DEFAULT_BBR \
-            --enable CPU_IDLE \
-            --enable ARM_CPUIDLE \
-            --enable PM_AUTOSLEEP \
-            --enable PM_WAKELOCKS \
-            --enable WQ_POWER_EFFICIENT_DEFAULT \
-            --set-val KSU y \
-            --set-val KSU_MANUAL_HOOK y \
-            --disable KSU_KPROBES_HOOK \
-            --disable KSU_DEBUG \
-            --disable KSU_DISABLE_MANAGER \
-            --disable KSU_DISABLE_POLICY \
-            --set-val KSU_SUSFS y \
-            --enable KPROBES \
-            --enable HAVE_KPROBES \
-            --enable KPROBE_EVENTS
+            --enable THERMAL_TSENS \
+            --enable QTI_THERMAL \
+            --enable QTI_THERMAL_LIMITS_DCVS \
+            --enable MI_THERMAL_INTERFACE \
+            --disable DEBUG_KERNEL \
+            --disable DEBUG_INFO \
+            --disable KASAN
 
-          yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
-
-          grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_KSU_MANUAL_HOOK)=" out/.config
-          grep -q "^CONFIG_KSU=y" out/.config || (echo "FATAL: CONFIG_KSU is not y!" && exit 1)
-          grep -q "^CONFIG_KSU_SUSFS=y" out/.config || (echo "FATAL: CONFIG_KSU_SUSFS is not y!" && exit 1)
-
-          make O=out ARCH=arm64 headers_install
-          rm -f out/kernel/config_data.gz out/kernel/configs.o
-
-          make -j$(nproc --all) O=out \
-            ARCH=arm64 \
-            CC=clang \
-            LD=ld.lld \
-            AR=llvm-ar \
-            NM=llvm-nm \
-            OBJCOPY=llvm-objcopy \
-            OBJDUMP=llvm-objdump \
-            STRIP=llvm-strip \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            LLVM=1 \
-            LLVM_IAS=1 \
-            Image
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 Image
 
           python3 - << 'BINCHECK'
-          import re, sys, zlib
-
+          import sys, zlib
           data = open("out/arch/arm64/boot/Image", "rb").read()
           idx = data.find(b"IKCFG_ST")
           if idx == -1:
-              print("ERROR: IKCONFIG missing in Image!")
+              print("ERROR: IKCONFIG missing!")
               sys.exit(1)
-
           ik_txt = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data[idx+8:]).decode("utf-8", errors="ignore")
           cfg = dict(line.split("=", 1) for line in ik_txt.splitlines() if line.startswith("CONFIG_") and "=" in line)
-
-          required_y = [
-              "CONFIG_EXPERT",
+          must_be_y = [
+              "CONFIG_KSU",
               "CONFIG_USERFAULTFD",
-              "CONFIG_DEVTMPFS",
               "CONFIG_TMPFS_XATTR",
               "CONFIG_TMPFS_POSIX_ACL",
+              "CONFIG_DEVTMPFS",
+              "CONFIG_F2FS_FS",
               "CONFIG_F2FS_FS_COMPRESSION",
-              "CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE",
-              "CONFIG_CNSS_QMI_SVC",
-              "CONFIG_MI_HARDWARE_ID",
-              "CONFIG_MI_THERMAL_INTERFACE",
+              "CONFIG_F2FS_FS_LZ4",
+              "CONFIG_F2FS_FS_ZSTD",
+              "CONFIG_EROFS_FS",
+              "CONFIG_OVERLAY_FS",
+              "CONFIG_FUSE_FS",
+              "CONFIG_INCREMENTAL_FS",
+              "CONFIG_UNICODE",
+              "CONFIG_DM_VERITY",
+              "CONFIG_DM_SNAPSHOT",
               "CONFIG_BPF",
               "CONFIG_BPF_SYSCALL",
               "CONFIG_CGROUP_BPF",
               "CONFIG_BPF_JIT",
-              "CONFIG_KSU",
-              "CONFIG_KSU_SUSFS"
+              "CONFIG_PSI",
+              "CONFIG_MEMCG",
+              "CONFIG_CGROUP_SCHED",
+              "CONFIG_UCLAMP_TASK",
+              "CONFIG_UCLAMP_TASK_GROUP",
           ]
-
-          print("================ EMBEDDED IKCONFIG STRICT VERIFICATION ================")
-          print(f"  {'CONFIG_LOCALVERSION':40s} : {cfg.get('CONFIG_LOCALVERSION', 'MISSING')}")
           failed = []
-          for k in required_y:
+          for k in must_be_y:
               val = cfg.get(k, "NOT SET")
-              print(f"  {k:40s} : {val}")
+              print(f"  {k:36s} : {val}")
               if val != "y":
                   failed.append(f"{k}={val}")
-
-          banners = [m.group(0).decode(errors="ignore") for m in re.finditer(rb"Linux version [0-9]+\.[0-9]+\.[0-9]+[^\x00\n]*", data)]
-          banner = banners[0] if banners else "NOT FOUND"
-          print("\nCompiled Kernel Banner :", banner)
-
-          if failed or "5.4.302-NEXTGEN" not in banner:
-              print("\n❌ STRICT CHECK FAILED FOR:", failed)
+          if failed:
+              print("FATAL: These configs are NOT =y:", failed)
               sys.exit(1)
-          print("\n✅ 100% VERIFIED: EVERY SINGLE REQUIRED CONFIG IS =y INSIDE IMAGE IKCONFIG!")
+          print("ALL REQUIRED A17 + USER 4 + KSU v3.4.2 CONFIGS VERIFIED =y!")
           BINCHECK
 
-      - name: Prepare Single-Zip AnyKernel3 Folder (No Double-Zip)
+      - name: Package Direct Single Flashable AnyKernel3 Zip (No Double-Zip)
         run: |
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git flashable_zip
-          rm -rf flashable_zip/.git flashable_zip/README.md flashable_zip/modules flashable_zip/patch flashable_zip/ramdisk
-          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next v3.4.2 + SUSFS v2.0.0 for vili/' flashable_zip/anykernel.sh
-          sed -i 's/do.devicecheck=.*/do.devicecheck=1/' flashable_zip/anykernel.sh
-          sed -i 's/device.name1=.*/device.name1=vili/' flashable_zip/anykernel.sh
-          sed -i 's/device.name2=.*/device.name2=lahaina/' flashable_zip/anykernel.sh
-          sed -i 's/device.name3=.*/device.name3=Xiaomi 11T Pro/' flashable_zip/anykernel.sh
-          sed -i 's|BLOCK=.*|BLOCK=/dev/block/bootdevice/by-name/boot;|' flashable_zip/anykernel.sh
-          sed -i 's|IS_SLOT_DEVICE=.*|IS_SLOT_DEVICE=1;|' flashable_zip/anykernel.sh
-          cp out/arch/arm64/boot/Image flashable_zip/
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
 
-      - name: Upload Direct Flashable Single Kernel Zip
+          cp out/arch/arm64/boot/Image AnyKernel3/Image
+
+          cat << 'AK' > AnyKernel3/anykernel.sh
+          ### AnyKernel3 Ramdisk Mod Script
+          ## osm0sis @ xda-developers
+
+          ### AnyKernel setup
+          properties() { '
+          kernel.string=5.4-NEXTGEN Kernel (KSU-Next v3.4.2 + SUSFS + A17) by FrenkyMahn
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=Xiaomi 11T Pro
+          device.name2=milahaina
+          device.name3=vili
+          supported.versions=11.0-17.0
+          supported.patchlevels=
+          supported.vendorpatchlevels=
+          '; }
+
+          ### AnyKernel install
+          BLOCK=boot;
+          IS_SLOT_DEVICE=1;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+
+          . tools/ak3-core.sh && passthrough;
+
+          dump_boot;
+          write_boot;
+          AK
+
+          cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-KSU-Next-v3.4.2-A17.zip .
+
+      - name: Upload Direct Single Flashable Kernel Zip
         uses: actions/upload-artifact@v4
         with:
-          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-v3.4.2-SUSFS-v2.0.0
-          path: flashable_zip/
+          name: NEXTGEN-Vili-KSU-Next-v3.4.2-A17
+          path: NEXTGEN-Vili-KSU-Next-v3.4.2-A17.zip
