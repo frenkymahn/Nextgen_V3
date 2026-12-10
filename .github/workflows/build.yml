@@ -1,6 +1,9 @@
-name: Build NEXTGEN Kernel for Xiaomi 11T Pro (vili - Boot Safe + KSU-Next v3.4.2 + All =y)
+name: Build NEXTGEN Kernel for Xiaomi 11T Pro (vili - Auto-Run + KSU-Next v3.4.2 + All =y)
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -21,7 +24,6 @@ jobs:
           rm -rf drivers/kernelsu KernelSU-Next
           sed -i '/ksu_red_compat/d' drivers/misc/Makefile || true
 
-          git clone --depth=1 --branch v3.4.2-legacy https://github.com/KernelSU-Next/KernelSU-Next.git || \
           git clone --depth=1 --branch legacy https://github.com/KernelSU-Next/KernelSU-Next.git
 
           # Fix Linux 5.4 tracepoint API
@@ -48,31 +50,20 @@ jobs:
                       open(fpath, "w").write(txt)
           KSU_VER_SYNC
 
-          # Force config KSU in KernelSU-Next Kconfig to bool default y
+          # Force config KSU in KernelSU-Next Kconfig to bool default y and remove depends on
           python3 - << 'KSU_KCFG'
           import re
           kp = "KernelSU-Next/kernel/Kconfig"
           txt = open(kp, "r").read()
           txt = re.sub(r'(config\s+KSU\b[\s\S]*?)\btristate\b', r'\1bool', txt, count=1)
           txt = re.sub(r'(config\s+KSU\b[\s\S]*?)\bdefault\s+n\b', r'\1default y', txt, count=1)
+          txt = re.sub(r'(config\s+KSU\b[\s\S]*?)\n\s*depends on[^\n]*', r'\1', txt, count=1)
           open(kp, "w").write(txt)
           KSU_KCFG
 
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
           grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-
-          # Insert source "drivers/kernelsu/Kconfig" right before the LAST endmenu in drivers/Kconfig
-          python3 - << 'DRV_KCFG'
-          dk = "drivers/Kconfig"
-          txt = open(dk, "r").read()
-          if "drivers/kernelsu/Kconfig" not in txt:
-              idx = txt.rfind("endmenu")
-              if idx != -1:
-                  txt = txt[:idx] + 'source "drivers/kernelsu/Kconfig"\n' + txt[idx:]
-              else:
-                  txt += '\nsource "drivers/kernelsu/Kconfig"\n'
-              open(dk, "w").write(txt)
-          DRV_KCFG
+          grep -q "drivers/kernelsu/Kconfig" Kconfig || echo 'source "drivers/kernelsu/Kconfig"' >> Kconfig
 
           cat << 'STUBS' > drivers/misc/ksu_hook_stubs.c
           #include <linux/types.h>
@@ -141,7 +132,7 @@ jobs:
           tar -xzf clang.tar.gz -C $HOME/clang
           rm -f clang.tar.gz
 
-      - name: Build Kernel Image (Verified =y Defconfig + Kconfig)
+      - name: Build Kernel Image (Patch All Merge Fragments + Kconfig + .config =y)
         run: |
           export PATH="$HOME/clang/bin:$PATH"
           export ARCH=arm64
@@ -151,7 +142,7 @@ jobs:
           touch .scmversion
           echo "#include <asm/pgtable.h>" > include/linux/pgtable.h
 
-          # Force tristate drivers to bool so they compile strictly as =y
+          # 1. Force tristate drivers to bool
           python3 - << 'KCFG_BOOL'
           import os, re
           patches = {
@@ -169,6 +160,28 @@ jobs:
                       txt = re.sub(pat, lambda m: re.sub(r"\btristate\b", "bool", m.group(1)), txt)
                   open(kfile, "w").write(txt)
           KCFG_BOOL
+
+          # 2. Inject =y into ALL config fragments under arch/arm64/configs so merge_config.sh can NEVER overwrite them
+          python3 - << 'PATCH_ALL_FRAGMENTS'
+          import os, re
+          must_y = [
+              "KSU", "KSU_KPROBES_HOOK", "KSU_SUSFS",
+              "USERFAULTFD", "TMPFS_XATTR", "TMPFS_POSIX_ACL", "DEVTMPFS",
+              "LZ4_COMPRESS", "LZ4_DECOMPRESS", "ZSTD_COMPRESS", "ZSTD_DECOMPRESS",
+              "F2FS_FS_COMPRESSION", "F2FS_FS_LZ4", "F2FS_FS_ZSTD", "F2FS_FS_LZO", "F2FS_FS_LZORLE"
+          ]
+          for root, _, files in os.walk("arch/arm64/configs"):
+              for fn in files:
+                  fp = os.path.join(root, fn)
+                  txt = open(fp, errors="ignore").read()
+                  for s in must_y:
+                      txt = re.sub(rf"^\s*#\s*CONFIG_{s}\s+is not set\s*\n?", "", txt, flags=re.M)
+                  if fn.endswith(".config") or fn == "kangaroox-vili_defconfig":
+                      for s in must_y:
+                          if f"CONFIG_{s}=y" not in txt:
+                              txt += f"\nCONFIG_{s}=y"
+                  open(fp, "w").write(txt + "\n")
+          PATCH_ALL_FRAGMENTS
 
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 kangaroox-vili_defconfig
 
@@ -196,6 +209,10 @@ jobs:
             --enable TMPFS_XATTR \
             --enable TMPFS_POSIX_ACL \
             --enable DEVTMPFS \
+            --enable LZ4_COMPRESS \
+            --enable LZ4_DECOMPRESS \
+            --enable ZSTD_COMPRESS \
+            --enable ZSTD_DECOMPRESS \
             --enable CRYPTO_LZ4 \
             --disable CRYPTO_LZ4HC \
             --enable CRYPTO_ZSTD \
@@ -246,9 +263,6 @@ jobs:
             --disable KASAN
 
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          echo "=== Pre-build out/.config check ==="
-          grep -E "^(CONFIG_KSU|CONFIG_USERFAULTFD|CONFIG_TMPFS_XATTR|CONFIG_TMPFS_POSIX_ACL|CONFIG_DEVTMPFS|CONFIG_F2FS_FS_COMPRESSION|CONFIG_F2FS_FS_LZ4|CONFIG_F2FS_FS_ZSTD)=" out/.config
-
           make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 Image
 
           python3 - << 'BINCHECK'
