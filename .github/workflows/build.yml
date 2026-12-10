@@ -65,6 +65,25 @@ jobs:
           EOF
           grep -q "ksu_hook_stubs.o" drivers/misc/Makefile || echo 'obj-y += ksu_hook_stubs.o' >> drivers/misc/Makefile
 
+          # Add path_umount to fs/namespace.c for Linux 5.4 (fixes ld.lld undefined symbol: path_umount)
+          python3 - << 'NS_UMOUNT'
+          ns_file = "fs/namespace.c"
+          txt = open(ns_file, "r").read()
+          if "int path_umount(" not in txt:
+              umount_fn = """
+          int path_umount(struct path *path, int flags)
+          {
+              struct mount *mnt = real_mount(path->mnt);
+              int ret;
+              ret = do_umount(mnt, flags);
+              dput(path->dentry);
+              mntput_no_expire(mnt);
+              return ret;
+          }
+          """
+              open(ns_file, "w").write(txt + "\n" + umount_fn)
+          NS_UMOUNT
+
           # Fix missing LZ4_STREAMHCSIZE in include/linux/lz4.h
           python3 - << 'LZ4_FIX'
           import re
