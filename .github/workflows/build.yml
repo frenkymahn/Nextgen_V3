@@ -59,14 +59,17 @@ jobs:
           EOF
           grep -q "ksu_hook_stubs.o" drivers/misc/Makefile || echo 'obj-y += ksu_hook_stubs.o' >> drivers/misc/Makefile
 
-          # Fix missing LZ4_STREAMHCSIZE in include/linux/lz4.h for F2FS_FS_COMPRESSION
+          # Fix missing LZ4_STREAMHCSIZE in include/linux/lz4.h (regex-safe for any whitespace)
           python3 - << 'LZ4_FIX'
+          import re
           lz4_h = "include/linux/lz4.h"
           txt = open(lz4_h, "r").read()
-          if "LZ4_STREAMHCSIZE" not in txt:
-              patch = "#ifndef LZ4_STREAMHCSIZE\n#define LZ4_STREAMHCSIZE (4 * (1 << 16) + 256 + 16)\n#endif\n"
-              txt = txt.replace("#define LZ4HC_MEM_COMPRESS", patch + "#define LZ4HC_MEM_COMPRESS", 1)
-              open(lz4_h, "w").write(txt)
+          txt = re.sub(
+              r'#define\s+LZ4HC_MEM_COMPRESS\s+LZ4_STREAMHCSIZE',
+              '#ifndef LZ4_STREAMHCSIZE\n#define LZ4_STREAMHCSIZE (4 * (1 << 16) + 256 + 16)\n#endif\n#define LZ4HC_MEM_COMPRESS LZ4_STREAMHCSIZE',
+              txt
+          )
+          open(lz4_h, "w").write(txt)
           LZ4_FIX
 
           # Spoof kernel release for Android 17 bpfloader
