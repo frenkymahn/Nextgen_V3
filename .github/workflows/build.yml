@@ -159,22 +159,23 @@ jobs:
               if additions:
                   open(ns_file, "w").write(nstxt + "\n" + additions)
 
-          # D. selinux/sepolicy.c: keep ksu_allow/ksu_permissive/etc., only strip 5.9+ filename_trans & 6.x dup_sepolicy
+          # D. selinux/sepolicy.c: precisely remove only the 5.9+ filename_trans block and 6.x dup_sepolicy
           p_sepol = "KernelSU-Next/kernel/selinux/sepolicy.c"
           if os.path.exists(p_sepol):
-              txt = open(p_sepol).read()
-              # Remove only the 5.9+ filename_trans block up to its matching #endif
-              txt = re.sub(
-                  r'#if LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 9, 0\)[\s\S]*?#endif\s*\n',
-                  '',
-                  txt,
-                  count=1
-              )
-              # Strip ksu_dup_sepolicy at bottom if present
-              idx = txt.find("struct selinux_policy *ksu_dup_sepolicy")
-              if idx != -1:
-                  txt = txt[:idx] + "\n"
-              open(p_sepol, "w").write(txt)
+              lines = open(p_sepol).readlines()
+              out_lines = []
+              skip = False
+              for line in lines:
+                  if "KERNEL_VERSION(5, 9, 0)" in line or "struct filename_trans_key" in line:
+                      skip = True
+                  if skip and line.strip().startswith("#endif"):
+                      skip = False
+                      continue
+                  if "struct selinux_policy *ksu_dup_sepolicy" in line:
+                      break
+                  if not skip:
+                      out_lines.append(line)
+              open(p_sepol, "w").writelines(out_lines)
 
           # E. selinux/rules.c: Full working 5.4 SELinux policydb rule injector
           p_rules = "KernelSU-Next/kernel/selinux/rules.c"
