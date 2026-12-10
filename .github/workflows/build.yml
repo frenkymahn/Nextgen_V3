@@ -20,14 +20,12 @@ jobs:
           fetch-depth: 1
           submodules: false
 
-      - name: Setup KernelSU-Next + SUSFS v2.0.0 Native Bridge
+      - name: Setup KernelSU-Next + SUSFS Native Bridge
         run: |
           git rm -rf KernelSU || rm -rf KernelSU
           rm -rf drivers/kernelsu
-          git clone https://github.com/KernelSU-Next/KernelSU-Next.git
+          git clone --depth=1 https://github.com/KernelSU-Next/KernelSU-Next.git
           cd KernelSU-Next
-          git fetch --all --tags
-          git checkout legacy_susfs || git checkout legacy || git checkout next || true
           sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild || true
           if [ -f kernel/hook/hook_manager.c ]; then
             sed -i 's/register_trace_prio_sys_enter(\([^,]*\), \([^,]*\), [^)]*)/register_trace_sys_enter(\1, \2)/g' kernel/hook/hook_manager.c
@@ -42,24 +40,18 @@ jobs:
             sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           fi
 
-      - name: Setup SUSFS v2.0.0 for 5.4, Fix 5.4 Symbols & bpfloader Spoof
+      - name: Setup SUSFS v2.0.0 for 5.4, Fix Symbols & bpfloader Spoof
         run: |
           git clone --depth=1 -b kernel-5.4 https://gitlab.com/simonpunk/susfs4ksu.git
           cp -fv susfs4ksu/kernel_patches/fs/* fs/
           cp -fv susfs4ksu/kernel_patches/include/linux/* include/linux/
-
-          if ! grep -q "KSU_SUSFS" KernelSU-Next/kernel/Kconfig; then
-            cd KernelSU-Next
-            patch -p1 --forward < ../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-            cd ..
-          fi
-
           patch -p1 --forward < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-5.4.patch || true
 
           if ! grep -q "susfs.o" fs/Makefile; then
             echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
           fi
 
+          # Convert only 'config KSU' tristate -> bool and add KSU_SUSFS without touching KSU_DISABLE_* defaults
           python3 - << 'KSU_KCFG'
           import re
 
@@ -67,20 +59,26 @@ jobs:
           with open(kcfg_path, "r") as f:
               ktxt = f.read()
 
-          ktxt = re.sub(r"^\s*depends on\s+.*$", "", ktxt, flags=re.M)
-          ktxt = re.sub(r"\btristate\b", "bool", ktxt)
-          ktxt = re.sub(r"\bdefault\s+n\b", "default y", ktxt)
+          ktxt = re.sub(
+              r'(config\s+KSU\b[\s\S]*?)\btristate\b',
+              r'\1bool',
+              ktxt,
+              count=1
+          )
+          ktxt = re.sub(
+              r'(config\s+KSU\b[\s\S]*?)depends on[^\n]*\n',
+              r'\1',
+              ktxt,
+              count=1
+          )
 
           if "config KSU_SUSFS" not in ktxt:
-              ktxt += """
-          config KSU_SUSFS
-          \tbool "KernelSU SUSFS support"
-          \tdefault y
-          """
+              ktxt = ktxt.replace(
+                  "endmenu",
+                  '\nconfig KSU_SUSFS\n\tbool "KernelSU SUSFS support"\n\tdepends on KSU\n\tdefault y\n\nendmenu'
+              )
           with open(kcfg_path, "w") as f:
               f.write(ktxt)
-          print("=== UPDATED KernelSU Kconfig ===")
-          print(open(kcfg_path).read())
           KSU_KCFG
 
           python3 - << 'PYEOF'
@@ -246,6 +244,7 @@ jobs:
               "CONFIG_TMPFS_POSIX_ACL",
               "CONFIG_USERFAULTFD",
               "CONFIG_DEVTMPFS",
+              "CONFIG_EXT4_FS",
               "CONFIG_F2FS_FS",
               "CONFIG_CRYPTO_LZ4",
               "CONFIG_CRYPTO_ZSTD",
@@ -302,6 +301,7 @@ jobs:
             --set-val USERFAULTFD y \
             --enable HAVE_ARCH_USERFAULTFD_MINOR \
             --set-val DEVTMPFS y \
+            --set-val EXT4_FS y \
             --set-val CRYPTO_LZ4 y \
             --set-val CRYPTO_ZSTD y \
             --set-val CRYPTO_LZO y \
@@ -381,34 +381,18 @@ jobs:
             --enable PM_WAKELOCKS \
             --enable WQ_POWER_EFFICIENT_DEFAULT \
             --set-val KSU y \
-            --set-val KSU_MANUAL_HOOK y \
-            --disable KSU_KPROBES_HOOK \
-            --set-val KSU_MULTI_MANAGER_SUPPORT y \
+            --disable KSU_DEBUG \
+            --disable KSU_DISABLE_MANAGER \
+            --disable KSU_DISABLE_POLICY \
             --set-val KSU_SUSFS y \
-            --set-val KSU_SUSFS_HAS_MAGIC_MOUNT y \
-            --set-val KSU_SUSFS_SUS_PATH y \
-            --set-val KSU_SUSFS_SUS_MOUNT y \
-            --set-val KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT y \
-            --set-val KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT y \
-            --set-val KSU_SUSFS_SUS_KSTAT y \
-            --set-val KSU_SUSFS_SUS_OVERLAYFS y \
-            --set-val KSU_SUSFS_SUS_MAP y \
-            --set-val KSU_SUSFS_TRY_UMOUNT y \
-            --set-val KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT y \
-            --set-val KSU_SUSFS_SPOOF_UNAME y \
-            --set-val KSU_SUSFS_ENABLE_LOG y \
-            --set-val KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS y \
-            --set-val KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG y \
-            --set-val KSU_SUSFS_OPEN_REDIRECT y \
-            --set-val KSU_SUSFS_SUS_SU y \
             --enable KPROBES \
             --enable HAVE_KPROBES \
             --enable KPROBE_EVENTS
 
           yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
 
-          # EARLY GATE: Fails in 1 second if KSU or KSU_SUSFS is not =y before compiling
-          grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS)=" out/.config || true
+          # EARLY GATE: Verify KSU & KSU_SUSFS are =y in 1 second before starting compilation
+          grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS)=" out/.config
           grep -q "^CONFIG_KSU=y" out/.config || (echo "FATAL: CONFIG_KSU is not y!" && exit 1)
           grep -q "^CONFIG_KSU_SUSFS=y" out/.config || (echo "FATAL: CONFIG_KSU_SUSFS is not y!" && exit 1)
 
@@ -484,7 +468,7 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git flashable_zip
           rm -rf flashable_zip/.git flashable_zip/README.md flashable_zip/modules flashable_zip/patch flashable_zip/ramdisk
-          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next Legacy + SUSFS v2.0.0 for vili/' flashable_zip/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=NEXTGEN KernelSU-Next + SUSFS v2.0.0 for vili/' flashable_zip/anykernel.sh
           sed -i 's/do.devicecheck=.*/do.devicecheck=1/' flashable_zip/anykernel.sh
           sed -i 's/device.name1=.*/device.name1=vili/' flashable_zip/anykernel.sh
           sed -i 's/device.name2=.*/device.name2=lahaina/' flashable_zip/anykernel.sh
@@ -496,5 +480,5 @@ jobs:
       - name: Upload Direct Flashable Single Kernel Zip
         uses: actions/upload-artifact@v4
         with:
-          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-Legacy-SUSFS-v2.0.0
+          name: NEXTGEN-vili-HyperOS4-A17-KSUNext-SUSFS-v2.0.0
           path: flashable_zip/
