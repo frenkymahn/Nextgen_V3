@@ -29,6 +29,11 @@ jobs:
           git fetch --all --tags
           git checkout legacy_susfs || git checkout legacy || git checkout next || true
           sed -i 's/.*No hooks were defined.*/# bypassed/' kernel/Kbuild || true
+          # Fix Linux 5.4 tracepoint compatibility in hook_manager.c
+          if [ -f kernel/hook/hook_manager.c ]; then
+            sed -i 's/register_trace_prio_sys_enter(\([^,]*\), \([^,]*\), [^)]*)/register_trace_sys_enter(\1, \2)/g' kernel/hook/hook_manager.c
+            sed -i 's/unregister_trace_prio_sys_enter/unregister_trace_sys_enter/g' kernel/hook/hook_manager.c
+          fi
           cd ..
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
           if ! grep -q "kernelsu" drivers/Makefile; then
@@ -56,7 +61,6 @@ jobs:
             echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
           fi
 
-          # Strip all 'depends on' restrictions inside KernelSU Kconfig so olddefconfig NEVER disables KSU or KSU_SUSFS
           python3 - << 'KSU_KCFG'
           import re
 
@@ -64,7 +68,6 @@ jobs:
           with open(kcfg_path, "r") as f:
               ktxt = f.read()
 
-          # Remove any 'depends on' lines inside KernelSU Kconfig so nothing blocks CONFIG_KSU or CONFIG_KSU_SUSFS
           ktxt = re.sub(r"^\s*depends on\s+.*$", "", ktxt, flags=re.M)
           ktxt = re.sub(r"\btristate\b", "bool", ktxt)
           ktxt = re.sub(r"\bdefault\s+n\b", "default y", ktxt)
@@ -77,8 +80,6 @@ jobs:
           """
           with open(kcfg_path, "w") as f:
               f.write(ktxt)
-          print("=== UPDATED KernelSU Kconfig ===")
-          print(open(kcfg_path).read())
           KSU_KCFG
 
           python3 - << 'PYEOF'
@@ -387,7 +388,6 @@ jobs:
 
           yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
 
-          # EARLY PRE-COMPILE GATE (Checks in 1 second before 18-minute compilation starts!)
           grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE|CONFIG_CNSS_QMI_SVC|CONFIG_USERFAULTFD|CONFIG_TMPFS_XATTR)=" out/.config
           grep -q "^CONFIG_KSU=y" out/.config || (echo "FATAL: CONFIG_KSU is not y!" && exit 1)
           grep -q "^CONFIG_KSU_SUSFS=y" out/.config || (echo "FATAL: CONFIG_KSU_SUSFS is not y!" && exit 1)
