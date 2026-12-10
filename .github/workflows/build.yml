@@ -75,6 +75,10 @@ jobs:
           #include <linux/sched/task.h>
           #include <linux/sched/signal.h>
           #include <linux/pid.h>
+          #include <linux/fs.h>
+          #include <linux/mount.h>
+          #include <linux/namei.h>
+          #include <linux/syscalls.h>
 
           #ifndef TWA_RESUME
           #define TWA_RESUME true
@@ -96,10 +100,14 @@ jobs:
           #ifndef SECCOMP_ARCH_NATIVE_NR
           #define SECCOMP_ARCH_NATIVE_NR NR_syscalls
           #endif
+
+          static inline void seccomp_filter_release(struct task_struct *tsk)
+          {
+          }
           #endif
           EOF
 
-          # 3. Real Linux 5.4 Implementation for SELinux Live Patching
+          # 3. Fix Linux 5.4 API differences & linker symbols
           python3 - << 'FIX_54_APIS'
           import os, re
 
@@ -110,7 +118,7 @@ jobs:
               txt = re.sub(r'atomic_set\(&[^;]*seccomp\.filter_count[^;]*\);', '/* 5.4 seccomp no filter_count */', txt)
               open(p_app, "w").write(txt)
 
-          # B. manager/pkg_observer.c: fsnotify_ops uses handle_event in 5.4 instead of handle_inode_event
+          # B. manager/pkg_observer.c: fsnotify_ops uses handle_event in 5.4
           p_pkg = "KernelSU-Next/kernel/manager/pkg_observer.c"
           if os.path.exists(p_pkg):
               txt = open(p_pkg).read()
@@ -121,7 +129,54 @@ jobs:
                   txt = txt.replace(".handle_inode_event = ksu_handle_inode_event,", ".handle_event = ksu_handle_event,")
                   open(p_pkg, "w").write(txt)
 
-          # C. selinux/rules.c: Full working 5.4 SELinux policydb rule injector
+          # C. Provide 5.4 path_mount & path_umount wrappers in fs/namespace.c if missing
+          ns_file = "fs/namespace.c"
+          if os.path.exists(ns_file):
+              nstxt = open(ns_file).read()
+              additions = ""
+              if "int path_umount(" not in nstxt:
+                  additions += """
+          int path_umount(struct path *path, int flags)
+          {
+              struct mount *mnt = real_mount(path->mnt);
+              int ret;
+              ret = can_umount(path, flags);
+              if (!ret)
+                  ret = do_umount(mnt, flags);
+              dput(path->dentry);
+              mntput_no_expire(mnt);
+              return ret;
+          }
+          """
+              if "int path_mount(" not in nstxt:
+                  additions += """
+          int path_mount(const char *dev_name, struct path *path,
+                  const char *type_page, unsigned long flags, void *data_page)
+          {
+              return do_mount(dev_name, path->dentry->d_name.name, type_page, flags, data_page);
+          }
+          """
+              if additions:
+                  open(ns_file, "w").write(nstxt + "\n" + additions)
+
+          # D. selinux/sepolicy.c: keep ksu_allow/ksu_permissive/etc., only strip 5.9+ filename_trans & 6.x dup_sepolicy
+          p_sepol = "KernelSU-Next/kernel/selinux/sepolicy.c"
+          if os.path.exists(p_sepol):
+              txt = open(p_sepol).read()
+              # Remove only the 5.9+ filename_trans block up to its matching #endif
+              txt = re.sub(
+                  r'#if LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 9, 0\)[\s\S]*?#endif\s*\n',
+                  '',
+                  txt,
+                  count=1
+              )
+              # Strip ksu_dup_sepolicy at bottom if present
+              idx = txt.find("struct selinux_policy *ksu_dup_sepolicy")
+              if idx != -1:
+                  txt = txt[:idx] + "\n"
+              open(p_sepol, "w").write(txt)
+
+          # E. selinux/rules.c: Full working 5.4 SELinux policydb rule injector
           p_rules = "KernelSU-Next/kernel/selinux/rules.c"
           if os.path.exists(p_rules):
               open(p_rules, "w").write("""#include <linux/uaccess.h>
@@ -305,22 +360,7 @@ jobs:
           }
           """)
 
-          # D. selinux/sepolicy.c: trim from line 528 (#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0))
-          p_sepol = "KernelSU-Next/kernel/selinux/sepolicy.c"
-          if os.path.exists(p_sepol):
-              txt = open(p_sepol).read()
-              for marker in [
-                  "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)",
-                  "struct filename_trans_key",
-                  "struct selinux_policy *ksu_dup_sepolicy"
-              ]:
-                  idx = txt.find(marker)
-                  if idx != -1:
-                      txt = txt[:idx] + "\n"
-                      break
-              open(p_sepol, "w").write(txt)
-
-          # E. feature/selinux_hide.c: clean 5.4 stub
+          # F. feature/selinux_hide.c: include all symbols referenced by core/init.c & hooks
           p_sehide = "KernelSU-Next/kernel/feature/selinux_hide.c"
           if os.path.exists(p_sehide):
               open(p_sehide, "w").write("""#include <linux/types.h>
@@ -332,6 +372,18 @@ jobs:
           }
 
           void ksu_selinux_hide_exit(void)
+          {
+          }
+
+          void ksu_selinux_hide_handle_post_fs_data(void)
+          {
+          }
+
+          void ksu_selinux_hide_drop_backup_if_unused(void)
+          {
+          }
+
+          void ksu_selinux_hide_handle_second_stage(void)
           {
           }
           """)
@@ -353,7 +405,7 @@ jobs:
             sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           fi
 
-      - name: Patch Kconfig, setenforce & bpfloader 5.10.210 Spoof
+      - name: Patch Kconfig, Manual Hooks, setenforce & bpfloader 5.10.210 Spoof
         run: |
           python3 - << 'KSU_KCFG'
           import re
@@ -374,6 +426,12 @@ jobs:
               ktxt,
               count=1
           )
+
+          if "config KSU_MANUAL_HOOK" not in ktxt:
+              ktxt = ktxt.replace(
+                  "endmenu",
+                  '\nconfig KSU_MANUAL_HOOK\n\tbool "KernelSU Manual Hook support"\n\tdepends on KSU\n\tdefault y\n\nendmenu'
+              )
 
           if "config KSU_SUSFS" not in ktxt:
               ktxt = ktxt.replace(
@@ -476,6 +534,7 @@ jobs:
               "CONFIG_MI_HARDWARE_ID",
               "CONFIG_MI_THERMAL_INTERFACE",
               "CONFIG_KSU",
+              "CONFIG_KSU_MANUAL_HOOK",
               "CONFIG_KSU_SUSFS"
           ]
 
@@ -595,6 +654,8 @@ jobs:
             --enable PM_WAKELOCKS \
             --enable WQ_POWER_EFFICIENT_DEFAULT \
             --set-val KSU y \
+            --set-val KSU_MANUAL_HOOK y \
+            --disable KSU_KPROBES_HOOK \
             --disable KSU_DEBUG \
             --disable KSU_DISABLE_MANAGER \
             --disable KSU_DISABLE_POLICY \
@@ -605,7 +666,7 @@ jobs:
 
           yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld olddefconfig
 
-          grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS)=" out/.config
+          grep -E "^(CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_KSU_MANUAL_HOOK)=" out/.config
           grep -q "^CONFIG_KSU=y" out/.config || (echo "FATAL: CONFIG_KSU is not y!" && exit 1)
           grep -q "^CONFIG_KSU_SUSFS=y" out/.config || (echo "FATAL: CONFIG_KSU_SUSFS is not y!" && exit 1)
 
