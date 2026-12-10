@@ -99,11 +99,11 @@ jobs:
           #endif
           EOF
 
-          # 3. Real Linux 5.4 Implementation for SELinux Live Patching (Required for Boot & Manager v3.4.2!)
+          # 3. Real Linux 5.4 Implementation for SELinux Live Patching
           python3 - << 'FIX_54_APIS'
           import os, re
 
-          # A. policy/app_profile.c: filter_count doesn't exist in 5.4 struct seccomp
+          # A. policy/app_profile.c: filter_count does not exist in 5.4 struct seccomp
           p_app = "KernelSU-Next/kernel/policy/app_profile.c"
           if os.path.exists(p_app):
               txt = open(p_app).read()
@@ -121,7 +121,7 @@ jobs:
                   txt = txt.replace(".handle_inode_event = ksu_handle_inode_event,", ".handle_event = ksu_handle_event,")
                   open(p_pkg, "w").write(txt)
 
-          # C. selinux/rules.c: FULL working 5.4 SELinux policydb rule injector (prevents Port ROM bootloop!)
+          # C. selinux/rules.c: Full working 5.4 SELinux policydb rule injector
           p_rules = "KernelSU-Next/kernel/selinux/rules.c"
           if os.path.exists(p_rules):
               open(p_rules, "w").write("""#include <linux/uaccess.h>
@@ -211,7 +211,7 @@ jobs:
               db = &selinux_state.ss->policydb;
 
               switch (data.cmd) {
-              case 1: // KSU_SEPOLICY_CMD_NORMAL_PERM (allow/deny/auditallow/dontaudit)
+              case 1:
                   if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
                       get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
                       get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0 ||
@@ -228,7 +228,7 @@ jobs:
                   else if (data.subcmd == 4)
                       ret = ksu_dontaudit(db, p1, p2, p3, p4) ? 0 : -EINVAL;
                   break;
-              case 2: // KSU_SEPOLICY_CMD_XPERM
+              case 2:
                   if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
                       get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
                       get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0 ||
@@ -243,7 +243,7 @@ jobs:
                   else if (data.subcmd == 3)
                       ret = ksu_dontauditxperm(db, p1, p2, p3, p4) ? 0 : -EINVAL;
                   break;
-              case 3: // KSU_SEPOLICY_CMD_TYPE_STATE (permissive/enforce)
+              case 3:
                   if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0) {
                       ret = -EFAULT;
                       break;
@@ -253,8 +253,8 @@ jobs:
                   else if (data.subcmd == 2)
                       ret = ksu_enforce(db, p1) ? 0 : -EINVAL;
                   break;
-              case 4: // KSU_SEPOLICY_CMD_TYPE (create type)
-              case 5: // KSU_SEPOLICY_CMD_TYPE_ATTR
+              case 4:
+              case 5:
                   if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
                       get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0) {
                       ret = -EFAULT;
@@ -265,14 +265,14 @@ jobs:
                   else
                       ret = ksu_typeattribute(db, p1, p2) ? 0 : -EINVAL;
                   break;
-              case 6: // KSU_SEPOLICY_CMD_ATTR
+              case 6:
                   if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0) {
                       ret = -EFAULT;
                       break;
                   }
                   ret = ksu_attribute(db, p1) ? 0 : -EINVAL;
                   break;
-              case 7: // KSU_SEPOLICY_CMD_TYPE_TRANSITION
+              case 7:
                   if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
                       get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
                       get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0 ||
@@ -282,8 +282,8 @@ jobs:
                   }
                   ret = ksu_type_transition(db, p1, p2, p3, p4, ALL) ? 0 : -EINVAL;
                   break;
-              case 8: // KSU_SEPOLICY_CMD_TYPE_CHANGE
-              case 9: // KSU_SEPOLICY_CMD_GENFSCON
+              case 8:
+              case 9:
                   if (get_object(buf1, data.sepol1, sizeof(buf1), &p1) < 0 ||
                       get_object(buf2, data.sepol2, sizeof(buf2), &p2) < 0 ||
                       get_object(buf3, data.sepol3, sizeof(buf3), &p3) < 0) {
@@ -305,11 +305,15 @@ jobs:
           }
           """)
 
-          # D. selinux/sepolicy.c: trim 6.x filename_trans_key & selinux_policy helpers from line 573 onwards
+          # D. selinux/sepolicy.c: trim from line 528 (#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0))
           p_sepol = "KernelSU-Next/kernel/selinux/sepolicy.c"
           if os.path.exists(p_sepol):
               txt = open(p_sepol).read()
-              for marker in ["struct filename_trans_key", "struct selinux_policy *ksu_dup_sepolicy"]:
+              for marker in [
+                  "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)",
+                  "struct filename_trans_key",
+                  "struct selinux_policy *ksu_dup_sepolicy"
+              ]:
                   idx = txt.find(marker)
                   if idx != -1:
                       txt = txt[:idx] + "\n"
