@@ -1360,8 +1360,8 @@ config TOUCHSCREEN_COMMON
 
 	  If unsure, say N.
 
-endif
-
 config QGKI_SYSTEM
 	bool "Qualcomm QGKI System Touchscreen Support"
 	default y
+
+endif

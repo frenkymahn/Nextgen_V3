@@ -204,3 +204,7 @@ config UFSGKI
 config MI_UFS_FFU
 	bool "Xiaomi UFS Field Firmware Update"
 	default y
+
+config UFS_WB
+	bool "UFS Write Booster Support"
+	default y

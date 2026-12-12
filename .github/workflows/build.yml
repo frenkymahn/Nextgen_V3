@@ -61,7 +61,7 @@ jobs:
           open(kp, "w").write(txt)
           KSU_KCFG
 
-          patch -d KernelSU-Next -p1 --forward --fuzz=3 < susfs_patches/10_enable_susfs_for_ksu.patch || true
+          python3 susfs_patches/inject_susfs_ksu.py
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
           grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           grep -q "drivers/kernelsu/Kconfig" Kconfig || echo 'source "drivers/kernelsu/Kconfig"' >> Kconfig
@@ -207,6 +207,9 @@ jobs:
             --enable KSU_SUSFS_SUS_MAP \
             --enable KSU_SUSFS_SPOOF_UNAME \
             --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+            --enable KSU_SUSFS_SUS_SU \
+            --enable KSU_SUSFS_OPEN_REDIRECT \
+            --enable KSU_SUSFS_TRY_UMOUNT \
             --enable USERFAULTFD \
             --enable TMPFS \
             --enable SHMEM \
