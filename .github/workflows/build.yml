@@ -270,7 +270,7 @@ jobs:
             --disable KASAN
 
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 Image
+          make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image
 
           python3 - << 'BINCHECK'
           import sys, zlib
@@ -326,40 +326,11 @@ jobs:
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
 
           cp out/arch/arm64/boot/Image AnyKernel3/Image
+        cp anykernel_miui/dtb AnyKernel3/dtb
+        cp anykernel_miui/dtbo.img AnyKernel3/dtbo.img
+        cp anykernel_miui/anykernel.sh AnyKernel3/anykernel.sh
 
-          cat << 'AK' > AnyKernel3/anykernel.sh
-          ### AnyKernel3 Ramdisk Mod Script
-          ## osm0sis @ xda-developers
-
-          ### AnyKernel setup
-          properties() { '
-          kernel.string=5.4-NEXTGEN Kernel (KSU-Next v3.4.2 + SUSFS + A17) by FrenkyMahn
-          do.devicecheck=1
-          do.modules=0
-          do.systemless=1
-          do.cleanup=1
-          do.cleanuponabort=0
-          device.name1=Xiaomi 11T Pro
-          device.name2=milahaina
-          device.name3=vili
-          supported.versions=11.0-17.0
-          supported.patchlevels=
-          supported.vendorpatchlevels=
-          '; }
-
-          ### AnyKernel install
-          BLOCK=boot;
-          IS_SLOT_DEVICE=1;
-          RAMDISK_COMPRESSION=auto;
-          PATCH_VBMETA_FLAG=auto;
-
-          . tools/ak3-core.sh && passthrough;
-
-          dump_boot;
-          write_boot;
-          AK
-
-          cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-KSU-Next-v3.4.2-A17.zip .
+        cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-KSU-Next-v3.4.2-A17.zip .
 
       - name: Upload Direct Single Flashable Kernel Zip
         uses: actions/upload-artifact@v4
