@@ -196,3 +196,11 @@ config SCSI_UFS_CRYPTO_QTI
 	 Enable Vendor Crypto Engine Support in UFS
 	 Enabling this allows kernel to use UFS crypto operations defined
 	 and implemented by QTI.
+
+config UFSGKI
+	bool "Xiaomi UFS GKI Support"
+	default y
+
+config MI_UFS_FFU
+	bool "Xiaomi UFS Field Firmware Update"
+	default y

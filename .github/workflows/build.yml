@@ -61,6 +61,7 @@ jobs:
           open(kp, "w").write(txt)
           KSU_KCFG
 
+          patch -d KernelSU-Next -p1 --forward --fuzz=3 < susfs_patches/10_enable_susfs_for_ksu.patch || true
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
           grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           grep -q "drivers/kernelsu/Kconfig" Kconfig || echo 'source "drivers/kernelsu/Kconfig"' >> Kconfig
