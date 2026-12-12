@@ -149,7 +149,6 @@ jobs:
           import os, re
           patches = {
               "drivers/input/touchscreen/xiaomi/Kconfig": ["TOUCHSCREEN_XIAOMI_TOUCHFEATURE"],
-              "drivers/net/wireless/cnss_utils/Kconfig": ["CNSS_QMI_SVC"],
               "drivers/misc/Kconfig": ["MI_HARDWARE_ID"],
               "drivers/thermal/Kconfig": ["MI_THERMAL_INTERFACE"],
               "fs/Kconfig": ["TMPFS_XATTR"]
@@ -202,8 +201,8 @@ jobs:
             --enable KRETPROBES \
             --enable OVERLAY_FS \
             --enable KSU \
-            --enable KSU_KPROBES_HOOK \
-            --disable KSU_MANUAL_HOOK \
+            --disable KSU_KPROBES_HOOK \
+            --enable KSU_MANUAL_HOOK \
             --enable KSU_SUSFS \
             --enable KSU_SUSFS_SUS_MAP \
             --enable KSU_SUSFS_SPOOF_UNAME \
@@ -256,7 +255,11 @@ jobs:
             --enable UCLAMP_TASK \
             --enable UCLAMP_TASK_GROUP \
             --enable TOUCHSCREEN_XIAOMI_TOUCHFEATURE \
-            --enable CNSS_QMI_SVC \
+            --module CNSS2 \
+          --module ICNSS2 \
+          --module CNSS_QMI_SVC \
+          --module SLIMBUS \
+          --disable QCA_CLD_WLAN \
             --enable MI_HARDWARE_ID \
             --enable CPU_FREQ_GOV_SCHEDUTIL \
             --enable THERMAL \
