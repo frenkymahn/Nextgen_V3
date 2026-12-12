@@ -126,10 +126,10 @@ jobs:
                   f.write(code)
           PYEOF
 
-      - name: Setup AOSP Clang 20.0.0 (r547379)
+      - name: Setup AOSP Clang 11.0.2 (r383902b1)
         run: |
           mkdir -p $HOME/clang
-          curl -fL --retry 5 --retry-delay 5 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz -o clang.tar.gz
+          curl -fL --retry 5 --retry-delay 5 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r383902b1.tar.gz -o clang.tar.gz
           tar -xzf clang.tar.gz -C $HOME/clang
           rm -f clang.tar.gz
 
