@@ -203,6 +203,9 @@ jobs:
             --enable KSU_KPROBES_HOOK \
             --disable KSU_MANUAL_HOOK \
             --enable KSU_SUSFS \
+            --enable KSU_SUSFS_SUS_MAP \
+            --enable KSU_SUSFS_SPOOF_UNAME \
+            --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             --enable USERFAULTFD \
             --enable TMPFS \
             --enable SHMEM \
