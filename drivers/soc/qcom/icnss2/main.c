@@ -51,6 +51,13 @@
 #include "power.h"
 #include "genl.h"
 
+#ifndef CONFIG_DEBUG_FS
+void *icnss_ipc_log_context;
+void *icnss_ipc_log_long_context;
+void *icnss_ipc_log_smp2p_context;
+void *icnss_ipc_soc_wake_context;
+#endif
+
 #define MAX_PROP_SIZE			32
 #define NUM_LOG_PAGES			10
 #define NUM_LOG_LONG_PAGES		4
