@@ -1240,7 +1240,7 @@ bypass_orig_flow:
 	mnt->mnt_parent = mnt;
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 	if (unlikely(is_mnt_ksu_unshared))
-		nsflags |= VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT;
+		unsigned int nsflags = VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT;
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 	lock_mount_hash();
 	list_add_tail(&mnt->mnt_instance, &sb->s_mounts);
