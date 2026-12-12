@@ -13,7 +13,7 @@ do.cleanuponabort=0
 device.name1=Xiaomi 11T Pro
 device.name2=milahaina
 device.name3=vili
-supported.versions=11.0-16.0
+supported.versions=11.0-17.0
 supported.patchlevels=
 supported.vendorpatchlevels=
 '; } # end properties

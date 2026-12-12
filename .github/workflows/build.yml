@@ -268,7 +268,36 @@ jobs:
             --enable MI_THERMAL_INTERFACE \
             --disable DEBUG_KERNEL \
             --disable DEBUG_INFO \
-            --disable KASAN
+            --disable KASAN \
+          --enable BPF_STREAM_PARSER \
+          --enable CGROUP_NET_PRIO \
+          --enable CGROUP_NET_CLASSID \
+          --enable IP_NF_MATCH_RPFILTER \
+          --enable IP6_NF_MATCH_RPFILTER \
+          --enable CGROUP_FREEZER \
+          --enable CGROUP_CPUACCT \
+          --enable CPUSETS \
+          --enable BLK_CGROUP \
+          --enable MEMCG_SWAP \
+          --enable ANDROID_BINDERFS \
+          --enable ANDROID_BINDER_IPC \
+          --enable SF_BINDER \
+          --enable DMABUF_HEAPS \
+          --enable DMABUF_HEAPS_SYSTEM \
+          --enable DMABUF_HEAPS_CMA \
+          --enable ASHMEM \
+          --enable F2FS_CP_OPT \
+          --enable F2FS_FS_SECURITY \
+          --set-val EROFS_FS_CLUSTER_PAGE_LIMIT 1 \
+          --disable FB \
+          --disable DRM_FBDEV_EMULATION \
+          --disable DRM_KMS_FB_HELPER \
+          --disable VT \
+          --disable VT_CONSOLE \
+          --disable HW_CONSOLE \
+          --disable DUMMY_CONSOLE \
+          --disable VGA_ARB \
+          --disable ARCH_SUNXI
 
           ./scripts/config --file out/.config --set-val LITTLE_CPU_MASK 15 --set-val BIG_CPU_MASK 112 --set-val PRIME_CPU_MASK 128
           yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
@@ -309,6 +338,17 @@ jobs:
               "CONFIG_CGROUP_SCHED",
               "CONFIG_UCLAMP_TASK",
               "CONFIG_UCLAMP_TASK_GROUP",
+    "CONFIG_KSU_SUSFS",
+    "CONFIG_BPF_EVENTS",
+    "CONFIG_NET_CLS_BPF",
+    "CONFIG_NET_ACT_BPF",
+    "CONFIG_BPF_STREAM_PARSER",
+    "CONFIG_CGROUP_FREEZER",
+    "CONFIG_ANDROID_BINDERFS",
+    "CONFIG_SF_BINDER",
+    "CONFIG_DMABUF_HEAPS",
+    "CONFIG_ASHMEM",
+    "CONFIG_F2FS_CP_OPT",
           ]
           failed = []
           for k in must_be_y:
