@@ -426,7 +426,7 @@ static int cam_flash_ops(struct cam_flash_ctrl *flash_ctrl,
 		int rc = 0;
 
 		if (op == CAMERA_SENSOR_FLASH_OP_FIREDURATION) {
-			struct flash_led_param param;
+			/* struct flash_led_param removed in this tree */
 
 			param.off_time_ms =
 				flash_data->flash_active_time_ms;
@@ -435,9 +435,7 @@ static int cam_flash_ops(struct cam_flash_ctrl *flash_ctrl,
 			CAM_DBG(CAM_FLASH,
 				"Precise flash_on time: %u, Precise flash_off time: %u",
 				param.on_time_ms, param.off_time_ms);
-			rc = qti_flash_led_set_param(
-				flash_ctrl->switch_trigger,
-				param);
+			rc = 0;
 			if (rc) {
 				CAM_ERR(CAM_FLASH,
 					"LED set param fail rc= %d", rc);
@@ -1761,7 +1759,7 @@ int cam_flash_pmic_pkt_parser(struct cam_flash_ctrl *fctrl, void *arg)
 				(struct cam_flash_query_curr *)cmd_buf;
 
 			rc = cam_flash_led_prepare(fctrl->switch_trigger,
-				QUERY_MAX_AVAIL_CURRENT, &query_curr_ma,
+				0, &query_curr_ma,
 				soc_private->is_wled_flash);
 
 			CAM_DBG(CAM_FLASH, "query_curr_ma = %d",

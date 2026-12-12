@@ -213,8 +213,8 @@ static const struct proc_ops athdiag_fops = {
 };
 #else
 static const struct proc_ops athdiag_fops = {
-	.read = ath_procfs_diag_read,
-	.write = ath_procfs_diag_write,
+	.proc_read = ath_procfs_diag_read,
+	.proc_write = ath_procfs_diag_write,
 };
 #endif
 
