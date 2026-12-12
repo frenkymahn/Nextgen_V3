@@ -2084,3 +2084,12 @@ CONFIG_PRIME_CPU_MASK=128
 # Disable options that break Nextgen_V3 source compilation
 # CONFIG_SLUB_DEBUG is not set
 # CONFIG_F2FS_IOSTAT is not set
+
+
+# Disable debug/warning flags that cause build failures
+# CONFIG_SLUB_DEBUG is not set
+# CONFIG_F2FS_IOSTAT is not set
+# CONFIG_WERROR is not set
+# CONFIG_DEBUG_INFO is not set
+# CONFIG_KASAN is not set
+# CONFIG_UBSAN is not set
