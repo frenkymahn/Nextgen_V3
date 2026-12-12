@@ -428,13 +428,13 @@ static int cam_flash_ops(struct cam_flash_ctrl *flash_ctrl,
 		if (op == CAMERA_SENSOR_FLASH_OP_FIREDURATION) {
 			/* struct flash_led_param removed in this tree */
 
-			param.off_time_ms =
+/* param.off_time_ms = */
 				flash_data->flash_active_time_ms;
 			/* This is to dynamically change the turn on time */
-			param.on_time_ms = default_on_timer;
+/* param.on_time_ms = default_on_timer; */
 			CAM_DBG(CAM_FLASH,
 				"Precise flash_on time: %u, Precise flash_off time: %u",
-				param.on_time_ms, param.off_time_ms);
+/* param.on_time_ms, param.off_time_ms); */
 			rc = 0;
 			if (rc) {
 				CAM_ERR(CAM_FLASH,
