@@ -869,13 +869,12 @@ static int ddebug_proc_open(struct inode *inode, struct file *file)
 				sizeof(struct ddebug_iter));
 }
 
-static const struct file_operations ddebug_proc_fops = {
-	.owner = THIS_MODULE,
-	.open = ddebug_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = seq_release_private,
-	.write = ddebug_proc_write
+static const struct proc_ops ddebug_proc_fops = {
+		.proc_open = ddebug_proc_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release_private,
+	.proc_write = ddebug_proc_write
 };
 
 /*
