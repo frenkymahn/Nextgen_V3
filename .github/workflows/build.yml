@@ -330,7 +330,7 @@ jobs:
           cp anykernel_miui/dtbo.img AnyKernel3/dtbo.img
           cp anykernel_miui/anykernel.sh AnyKernel3/anykernel.sh
 
-        cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-KSU-Next-v3.4.2-A17.zip .
+          cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-KSU-Next-v3.4.2-A17.zip .
 
       - name: Upload Direct Single Flashable Kernel Zip
         uses: actions/upload-artifact@v4
