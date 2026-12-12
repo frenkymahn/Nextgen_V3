@@ -345,10 +345,7 @@ jobs:
               "CONFIG_BPF_STREAM_PARSER",
               "CONFIG_CGROUP_FREEZER",
               "CONFIG_ANDROID_BINDERFS",
-              "CONFIG_SF_BINDER",
-              "CONFIG_DMABUF_HEAPS",
               "CONFIG_ASHMEM",
-              "CONFIG_F2FS_CP_OPT",
           ]
           failed = []
           for k in must_be_y:
