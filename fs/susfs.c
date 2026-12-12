@@ -31,45 +31,7 @@
 #include "fuse/fuse_i.h"
 #include "mount.h"
 
-extern bool susfs_is_current_ksu_domain(void);
-extern void setup_selinux(const char *domain, struct cred *cred);
-extern struct cred *ksu_cred;
-extern int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt);
-extern struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt);
-
-#ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
-DEFINE_STATIC_KEY_TRUE(susfs_is_log_enabled);
-#define SUSFS_LOGI(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
-#define SUSFS_LOGE(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_err("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
-#define SUSFS_LOGI_RL(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info_ratelimited("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
-#define SUSFS_LOGE_RL(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_err_ratelimited("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
-#else
-#define SUSFS_LOGI(fmt, ...) 
-#define SUSFS_LOGE(fmt, ...) 
-#endif
-
-/* selinux hide */
-static DEFINE_MUTEX(susfs_mutex_lock_sus_type);
-static DEFINE_HASHTABLE(SUS_TYPE_HLIST, 10);
-
-struct st_susfs_sus_type_hlist {
-	struct hlist_node                       node;
-	u32                                     type_value;
-};
-
-int susfs_add_sus_type(const char *secctx, u32 type_value) {
-	struct st_susfs_sus_type_hlist *new_entry, *tmp_entry;
-	struct hlist_node *tmp_hlist_node;
-	int err = 0;
-
-	mutex_lock(&susfs_mutex_lock_sus_type);
-	hash_for_each_possible_safe(SUS_TYPE_HLIST, tmp_entry, tmp_hlist_node, node, type_value) {
-		if (tmp_entry->type_value == type_value) {
-			SUSFS_LOGE("secctx '%s', type_value '%u', was added before already\n",
-				secctx, type_value);
-			err = -EINVAL;
-			goto unlock;
-		}
+// replaced broken susfs_is_current_ksu_domain
 	}
 
 	new_entry = kzalloc(sizeof(struct st_susfs_sus_type_hlist), GFP_KERNEL);
@@ -2601,3 +2563,10 @@ void susfs_init(void) {\
 /* No module exit is needed becuase it should never be a loadable kernel module */
 //void __init susfs_exit(void)
 
+
+#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+bool susfs_is_current_ksu_domain(void) {
+	return false;
+}
+EXPORT_SYMBOL(susfs_is_current_ksu_domain);
+#endif
