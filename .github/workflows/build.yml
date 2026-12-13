@@ -191,6 +191,15 @@ jobs:
             --disable LOCALVERSION_AUTO \
             --enable IKCONFIG \
             --enable IKCONFIG_PROC \
+            --enable MACH_XIAOMI \
+            --enable MACH_XIAOMI_SM8350 \
+            --enable MIUI_OPTIMIZATIONS \
+            --enable MI_RECLAIM \
+            --enable CAM_RECLAIM \
+            --enable SF_BINDER \
+            --enable MIUS_PROXIMITY \
+            --disable RELR \
+            --disable CFI_CLANG \
             --enable EXPERT \
             --enable ANON_INODES \
             --enable MODULES \
