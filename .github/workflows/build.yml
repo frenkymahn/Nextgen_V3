@@ -185,6 +185,22 @@ jobs:
           PATCH_ALL_FRAGMENTS
 
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 kangaroox-vili_defconfig
+          scripts/config --file out/.config \
+            -e PSI \
+            -d PSI_DEFAULT_DISABLED \
+            -e BPF \
+            -e BPF_SYSCALL \
+            -e BPF_JIT \
+            -e BPF_JIT_ALWAYS_ON \
+            -e CGROUP_BPF \
+            -e NET_CLS_BPF \
+            -e NET_ACT_BPF \
+            -e BPF_EVENTS \
+            -e NETFILTER_XT_MATCH_BPF \
+            -e INET_DIAG \
+            -e INET_UDP_DIAG \
+            -e INET_TCP_DIAG
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-NEXTGEN" \
