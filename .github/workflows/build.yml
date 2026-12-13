@@ -130,7 +130,7 @@ jobs:
       - name: Setup Clang Toolchain (Fast GitHub Release Mirror)
         run: |
           mkdir -p $HOME/clang
-          curl -fL --retry 5 --retry-delay 5 https://github.com/ZyCromerZ/Clang/releases/download/14.0.6-20220625-release/Clang-14.0.6-20220625.tar.gz -o clang.tar.gz
+          curl -fL --retry 5 --retry-delay 5 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz -o clang.tar.gz
           tar -xzf clang.tar.gz -C $HOME/clang
           rm -f clang.tar.gz
 
@@ -166,7 +166,6 @@ jobs:
           python3 - << 'PATCH_ALL_FRAGMENTS'
           import os, re
           must_y = [
-              "KSU", "KSU_KPROBES_HOOK", "KSU_SUSFS",
               "USERFAULTFD", "TMPFS_XATTR", "TMPFS_POSIX_ACL", "DEVTMPFS",
               "LZ4_COMPRESS", "LZ4_DECOMPRESS", "ZSTD_COMPRESS", "ZSTD_DECOMPRESS",
               "F2FS_FS_COMPRESSION", "F2FS_FS_LZ4", "F2FS_FS_ZSTD", "F2FS_FS_LZO", "F2FS_FS_LZORLE"
@@ -177,14 +176,14 @@ jobs:
                   txt = open(fp, errors="ignore").read()
                   for s in must_y:
                       txt = re.sub(rf"^\s*#\s*CONFIG_{s}\s+is not set\s*\n?", "", txt, flags=re.M)
-                  if fn.endswith(".config") or fn == "kangaroox-vili_defconfig":
+                  if fn.endswith(".config") or fn == "nextgen_a17_defconfig":
                       for s in must_y:
                           if f"CONFIG_{s}=y" not in txt:
                               txt += f"\nCONFIG_{s}=y"
                   open(fp, "w").write(txt + "\n")
           PATCH_ALL_FRAGMENTS
 
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 kangaroox-vili_defconfig
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 nextgen_a17_defconfig
           scripts/config --file out/.config \
             -e PSI \
             -d PSI_DEFAULT_DISABLED \
@@ -240,7 +239,6 @@ jobs:
             --enable KRETPROBES \
             --enable OVERLAY_FS \
             --enable KSU \
-            --disable KSU_KPROBES_HOOK \
             --enable KSU_MANUAL_HOOK \
             --enable KSU_SUSFS \
             --enable KSU_SUSFS_SUS_MAP \
