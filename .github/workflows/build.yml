@@ -192,6 +192,11 @@ jobs:
             --enable IKCONFIG \
             --enable IKCONFIG_PROC \
             --enable ARM_SMMU_SKIP_MAP_POWER_ON \
+            --enable RESET_CONTROLLER \
+            --enable RESET_SIMPLE \
+            --enable MACH_XIAOMI \
+            --enable MACH_XIAOMI_SM8350 \
+            --enable MACH_XIAOMI_VILI \
             --enable ARCH_HAS_RESET_CONTROLLER \
             --enable RESET_SIMPLE \
             --enable QTI_TZ_LOG \
@@ -256,6 +261,12 @@ jobs:
             --enable BPF_JIT_ALWAYS_ON \
             --enable CGROUP_BPF \
             --enable BPF_EVENTS \
+            --enable RCU_EXPERT \
+            --enable FORCE_TASKS_TRACE_RCU \
+            --enable TASKS_TRACE_RCU \
+            --disable BPF_LSM \
+            --disable BPF_PRELOAD \
+            --disable DEBUG_INFO_BTF \
             --enable NET_CLS_BPF \
             --enable NET_ACT_BPF \
             --enable PSI \
