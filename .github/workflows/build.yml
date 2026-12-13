@@ -191,13 +191,13 @@ jobs:
             --disable LOCALVERSION_AUTO \
             --enable IKCONFIG \
             --enable IKCONFIG_PROC \
-            --enable MACH_XIAOMI \
-            --enable MACH_XIAOMI_SM8350 \
-            --enable MIUI_OPTIMIZATIONS \
-            --enable MI_RECLAIM \
-            --enable CAM_RECLAIM \
-            --enable SF_BINDER \
-            --enable MIUS_PROXIMITY \
+            --enable ARM_SMMU_SKIP_MAP_POWER_ON \
+            --enable ARCH_HAS_RESET_CONTROLLER \
+            --enable RESET_SIMPLE \
+            --enable QTI_TZ_LOG \
+            --disable MACH_XIAOMI \
+            --disable MACH_XIAOMI_SM8350 \
+            --disable MIUI_OPTIMIZATIONS \
             --disable RELR \
             --disable CFI_CLANG \
             --enable EXPERT \
