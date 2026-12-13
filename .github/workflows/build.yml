@@ -220,6 +220,11 @@ jobs:
             --enable QTI_TZ_LOG \
           --disable MACH_XIAOMI \
           --disable MACH_XIAOMI_SM8350 \
+          --enable CRYPTO_MANAGER \
+          --enable CRYPTO_CBC \
+          --enable CRYPTO_ECB \
+          --enable CRYPTO_XTS \
+          --enable CRYPTO_AES \
           --enable CRYPTO_BLKCIPHER \
           --enable CRYPTO_SKCIPHER \
             --disable MIUI_OPTIMIZATIONS \
