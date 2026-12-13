@@ -200,9 +200,6 @@ jobs:
             -e INET_DIAG \
             -e INET_UDP_DIAG \
             -e INET_TCP_DIAG \
-            -e MACH_XIAOMI \
-            -e MACH_XIAOMI_SM8350 \
-            -e MACH_XIAOMI_VILI \
             -e RESET_SIMPLE \
           -e PSTORE \
           -e PSTORE_CONSOLE \
@@ -218,12 +215,13 @@ jobs:
             --enable ARM_SMMU_SKIP_MAP_POWER_ON \
             --enable RESET_CONTROLLER \
             --enable RESET_SIMPLE \
-            --enable MACH_XIAOMI \
-            --enable MACH_XIAOMI_SM8350 \
-            --enable MACH_XIAOMI_VILI \
             --enable ARCH_HAS_RESET_CONTROLLER \
             --enable RESET_SIMPLE \
             --enable QTI_TZ_LOG \
+          --disable MACH_XIAOMI \
+          --disable MACH_XIAOMI_SM8350 \
+          --enable CRYPTO_BLKCIPHER \
+          --enable CRYPTO_SKCIPHER \
             --disable MIUI_OPTIMIZATIONS \
             --disable RELR \
             --disable CFI_CLANG \
@@ -373,6 +371,16 @@ jobs:
               "CONFIG_INCREMENTAL_FS",
               "CONFIG_UNICODE",
               "CONFIG_DM_VERITY",
+          "CONFIG_CRYPTO_BLKCIPHER",
+          "CONFIG_BPF",
+          "CONFIG_BPF_SYSCALL",
+          "CONFIG_BPF_JIT",
+          "CONFIG_BPF_JIT_ALWAYS_ON",
+          "CONFIG_CGROUP_BPF",
+          "CONFIG_NET_CLS_BPF",
+          "CONFIG_NET_ACT_BPF",
+          "CONFIG_NETFILTER_XT_MATCH_BPF",
+          "CONFIG_BPF_EVENTS",
               "CONFIG_DM_SNAPSHOT",
               "CONFIG_BPF",
               "CONFIG_BPF_SYSCALL",
