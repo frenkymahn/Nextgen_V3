@@ -1,437 +1,102 @@
-name: Build NEXTGEN Kernel for Xiaomi 11T Pro (vili - Auto-Run + KSU-Next v3.4.2 + All =y)
+name: Build MIUI/HyperOS NEXTGEN Kernel (vili)
 
 on:
   push:
-    branches:
-      - main
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 35
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout Kernel Source
         uses: actions/checkout@v4
 
       - name: Install Build Dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y device-tree-compiler \
-            bc cpio bison build-essential ccache curl flex git libssl-dev \
-            libncurses5-dev lz4 python3 python2 python-is-python3 unzip wget zip zstd
+          sudo apt-get update
+          sudo apt-get install -y bc cpio bison build-essential ccache curl flex git libssl-dev libelf-dev python3 zip unzip
 
-      - name: Setup KernelSU-Next (Official Legacy 5.4/5.10 + Manager v3.4.2 Match)
+      - name: Setup KernelSU-Next (Legacy 5.4 + Manager v3.4.2) & Android 17 5.10.210 Spoofer
         run: |
           rm -rf drivers/kernelsu KernelSU-Next
-          sed -i '/ksu_red_compat/d' drivers/misc/Makefile || true
-
           git clone --depth=1 --branch legacy https://github.com/KernelSU-Next/KernelSU-Next.git
-
-          # Fix Linux 5.4 tracepoint API
-          find KernelSU-Next/kernel -type f \( -name "*.c" -o -name "*.h" \) \
-            -exec sed -i 's/register_trace_prio_sys_enter(\([^,]*\), \([^,]*\), [^)]*)/register_trace_sys_enter(\1, \2)/g' {} +
-          find KernelSU-Next/kernel -type f \( -name "*.c" -o -name "*.h" \) \
-            -exec sed -i 's/unregister_trace_prio_sys_enter/unregister_trace_sys_enter/g' {} +
-
-          # Sync KSU_VERSION inside kernel with Manager v3.4.2 (>= 30402)
-          python3 - << 'KSU_VER_SYNC'
-          import os, re
-          ksu_dir = "KernelSU-Next"
-          for fname in ["kernel/Makefile", "kernel/Kbuild", "kernel/ksu.h", "kernel/include/ksu.h"]:
-              fpath = os.path.join(ksu_dir, fname)
-              if os.path.exists(fpath):
-                  txt = open(fpath, "r", errors="ignore").read()
-                  orig = txt
-                  def bump_ver(m):
-                      val = int(m.group(2))
-                      return f"{m.group(1)}{max(val, 30402)}"
-                  txt = re.sub(r'(#define\s+KSU_VERSION\s+)(\d+)', bump_ver, txt)
-                  txt = re.sub(r'(ccflags-y\s*\+=\s*-DKSU_VERSION=)(\d+)', bump_ver, txt)
-                  if txt != orig:
-                      open(fpath, "w").write(txt)
-          KSU_VER_SYNC
-
-          # Force config KSU in KernelSU-Next Kconfig to bool default y and remove depends on
-          python3 - << 'KSU_KCFG'
-          import re
+          python3 - << 'PY'
+          import re, glob
+          for p in glob.glob("KernelSU-Next/kernel/**/*.c", recursive=True) + glob.glob("KernelSU-Next/kernel/**/*.h", recursive=True):
+              txt = open(p, errors="ignore").read()
+              new_txt = re.sub(r'(#define\s+KSU_VERSION\s+)(\d+)', r'\g<1>30402', txt)
+              new_txt = re.sub(r'(ccflags-y\s*\+=\s*-DKSU_VERSION=)(\d+)', r'\g<1>30402', new_txt)
+              if new_txt != txt:
+                  open(p, "w").write(new_txt)
           kp = "KernelSU-Next/kernel/Kconfig"
-          txt = open(kp, "r").read()
-          txt = re.sub(r'(config\s+KSU\b[\s\S]*?)\btristate\b', r'\1bool', txt, count=1)
-          txt = re.sub(r'(config\s+KSU\b[\s\S]*?)\bdefault\s+n\b', r'\1default y', txt, count=1)
-          txt = re.sub(r'(config\s+KSU\b[\s\S]*?)\n\s*depends on[^\n]*', r'\1', txt, count=1)
-          open(kp, "w").write(txt)
-          KSU_KCFG
+          ktxt = open(kp).read()
+          ktxt = re.sub(r'(config\s+KSU\b[\s\S]*?)\btristate\b', r'\1bool', ktxt, count=1)
+          ktxt = re.sub(r'(config\s+KSU\b[\s\S]*?)\bdefault\s+n\b', r'\1default y', ktxt, count=1)
+          ktxt = re.sub(r'(config\s+KSU\b[\s\S]*?)\n\s*depends on[^\n]*', r'\1', ktxt, count=1)
+          open(kp, "w").write(ktxt)
 
-          python3 susfs_patches/inject_susfs_ksu.py
+          # Spoof 5.10.210 for init (PID 1) & bpfloader so HyperOS / Android 17 boots cleanly
+          sys_p = "kernel/sys.c"
+          stxt = open(sys_p).read()
+          if "5.10.210-NEXTGEN" not in stxt:
+              hook = 'if (current->pid == 1 || !strcmp(current->comm, "init") || strstr(current->comm, "bpfloader")) { strcpy(tmp.release, "5.10.210-NEXTGEN"); }'
+              stxt = stxt.replace("if (copy_to_user(name, &tmp, sizeof(tmp)))", hook + "\n\tif (copy_to_user(name, &tmp, sizeof(tmp)))", 1)
+              open(sys_p, "w").write(stxt)
+          PY
           ln -sf ../KernelSU-Next/kernel drivers/kernelsu
           grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-          grep -q "drivers/kernelsu/Kconfig" Kconfig || echo 'source "drivers/kernelsu/Kconfig"' >> Kconfig
+          grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-          cat << 'STUBS' > drivers/misc/ksu_hook_stubs.c
-          #include <linux/types.h>
-          #include <linux/fs.h>
-
-          __weak int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos) { return 0; }
-          __weak int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags) { return 0; }
-          __weak int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags) { return 0; }
-          __weak int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags) { return 0; }
-          __weak int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags) { return 0; }
-          __weak int ksu_handle_input_handle_event(unsigned int *type, unsigned int *code, int *value) { return 0; }
-          STUBS
-          grep -q "ksu_hook_stubs.o" drivers/misc/Makefile || echo 'obj-y += ksu_hook_stubs.o' >> drivers/misc/Makefile
-
-          # Add path_umount to fs/namespace.c for Linux 5.4
-          python3 - << 'NS_UMOUNT'
-          ns_file = "fs/namespace.c"
-          txt = open(ns_file, "r").read()
-          if "int path_umount(" not in txt:
-              umount_fn = """
-          int path_umount(struct path *path, int flags)
-          {
-              struct mount *mnt = real_mount(path->mnt);
-              int ret;
-              ret = do_umount(mnt, flags);
-              dput(path->dentry);
-              mntput_no_expire(mnt);
-              return ret;
-          }
-          """
-              open(ns_file, "w").write(txt + "\n" + umount_fn)
-          NS_UMOUNT
-
-          # Fix missing LZ4_STREAMHCSIZE in include/linux/lz4.h
-          python3 - << 'LZ4_FIX'
-          import re
-          lz4_h = "include/linux/lz4.h"
-          txt = open(lz4_h, "r").read()
-          txt = re.sub(
-              r'#define\s+LZ4HC_MEM_COMPRESS\s+LZ4_STREAMHCSIZE',
-              '#ifndef LZ4_STREAMHCSIZE\n#define LZ4_STREAMHCSIZE (4 * (1 << 16) + 256 + 16)\n#endif\n#define LZ4HC_MEM_COMPRESS LZ4_STREAMHCSIZE',
-              txt
-          )
-          open(lz4_h, "w").write(txt)
-          LZ4_FIX
-
-          # Spoof kernel release for Android 17 bpfloader
-          python3 - << 'PYEOF'
-          with open("kernel/sys.c", "r") as f:
-              code = f.read()
-          target = "if (copy_to_user(name, &tmp, sizeof(tmp)))"
-          spoof_code = """if (!strncmp(current->comm, "bpfloader", 9)) {
-                  strlcpy(tmp.release, "5.10.210-android13-4-00001-gnextgen", sizeof(tmp.release));
-              }
-              if (copy_to_user(name, &tmp, sizeof(tmp)))"""
-          if target in code and "bpfloader" not in code:
-              code = code.replace(target, spoof_code, 1)
-              with open("kernel/sys.c", "w") as f:
-                  f.write(code)
-          PYEOF
-
-      - name: Setup Clang Toolchain (Fast GitHub Release Mirror)
+      - name: Setup AOSP Clang 20.0.0 (r547379)
         run: |
           mkdir -p $HOME/clang
           curl -fL --retry 5 --retry-delay 5 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz -o clang.tar.gz
           tar -xzf clang.tar.gz -C $HOME/clang
           rm -f clang.tar.gz
 
-      - name: Build Kernel Image (Patch All Merge Fragments + Kconfig + .config =y)
+      - name: Build MIUI/HyperOS Kernel Image
         run: |
           export PATH="$HOME/clang/bin:$PATH"
-          export ARCH=arm64
-          export SUBARCH=arm64
-          export KBUILD_BUILD_USER="FrenkyMahn"
-          export KBUILD_BUILD_HOST="NEXTGEN"
-          touch .scmversion
-          echo "#include <asm/pgtable.h>" > include/linux/pgtable.h
-
-          # 1. Force tristate drivers to bool
-          python3 - << 'KCFG_BOOL'
-          import os, re
-          patches = {
-              "drivers/input/touchscreen/xiaomi/Kconfig": ["TOUCHSCREEN_XIAOMI_TOUCHFEATURE"],
-              "drivers/misc/Kconfig": ["MI_HARDWARE_ID"],
-              "drivers/thermal/Kconfig": ["MI_THERMAL_INTERFACE"],
-              "fs/Kconfig": ["TMPFS_XATTR"]
-          }
-          for kfile, syms in patches.items():
-              if os.path.exists(kfile):
-                  txt = open(kfile, errors="ignore").read()
-                  for sym in syms:
-                      pat = rf"(config\s+{sym}\b[\s\S]*?)(?=\n(?:config|menuconfig|endmenu|endif|source|comment)\b|\Z)"
-                      txt = re.sub(pat, lambda m: re.sub(r"\btristate\b", "bool", m.group(1)), txt)
-                  open(kfile, "w").write(txt)
-          KCFG_BOOL
-
-          # 2. Inject =y into ALL config fragments under arch/arm64/configs so merge_config.sh can NEVER overwrite them
-          python3 - << 'PATCH_ALL_FRAGMENTS'
-          import os, re
-          must_y = [
-              "USERFAULTFD", "TMPFS_XATTR", "TMPFS_POSIX_ACL", "DEVTMPFS",
-              "LZ4_COMPRESS", "LZ4_DECOMPRESS", "ZSTD_COMPRESS", "ZSTD_DECOMPRESS",
-              "F2FS_FS_COMPRESSION", "F2FS_FS_LZ4", "F2FS_FS_ZSTD", "F2FS_FS_LZO", "F2FS_FS_LZORLE"
-          ]
-          for root, _, files in os.walk("arch/arm64/configs"):
-              for fn in files:
-                  fp = os.path.join(root, fn)
-                  txt = open(fp, errors="ignore").read()
-                  for s in must_y:
-                      txt = re.sub(rf"^\s*#\s*CONFIG_{s}\s+is not set\s*\n?", "", txt, flags=re.M)
-                  if fn.endswith(".config") or fn == "nextgen_a17_defconfig":
-                      for s in must_y:
-                          if f"CONFIG_{s}=y" not in txt:
-                              txt += f"\nCONFIG_{s}=y"
-                  open(fp, "w").write(txt + "\n")
-          PATCH_ALL_FRAGMENTS
-
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 nextgen_a17_defconfig
-          scripts/config --file out/.config \
-            -e PSI \
-            -d PSI_DEFAULT_DISABLED \
-            -e BPF \
-            -e BPF_SYSCALL \
-            -e BPF_JIT \
-            -e BPF_JIT_ALWAYS_ON \
-            -e CGROUP_BPF \
-            -e NET_CLS_BPF \
-            -e NET_ACT_BPF \
-            -e BPF_EVENTS \
-            -e NETFILTER_XT_MATCH_BPF \
-            -e INET_DIAG \
-            -e INET_UDP_DIAG \
-            -e INET_TCP_DIAG \
-            -e RESET_SIMPLE \
-          -e PSTORE \
-          -e PSTORE_CONSOLE \
-          -e PSTORE_RAM \
-          -e PSTORE_PMSG
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 nextgen_miui_defconfig
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-NEXTGEN" \
-            --disable LOCALVERSION_AUTO \
-            --enable IKCONFIG \
-            --enable IKCONFIG_PROC \
-            --enable ARM_SMMU_SKIP_MAP_POWER_ON \
-            --enable RESET_CONTROLLER \
-            --enable RESET_SIMPLE \
-            --enable ARCH_HAS_RESET_CONTROLLER \
-            --enable RESET_SIMPLE \
-            --enable QTI_TZ_LOG \
-          --disable MACH_XIAOMI \
-          --disable MACH_XIAOMI_SM8350 \
-          --enable CRYPTO_MANAGER \
-          --enable CRYPTO_CBC \
-          --enable CRYPTO_ECB \
-          --enable CRYPTO_XTS \
-          --enable CRYPTO_AES \
-          --enable CRYPTO_BLKCIPHER \
-          --enable CRYPTO_SKCIPHER \
-            --disable MIUI_OPTIMIZATIONS \
-            --disable RELR \
-            --disable CFI_CLANG \
-          --disable F2FS_IOSTAT \
-            --enable EXPERT \
-            --enable ANON_INODES \
-            --enable MODULES \
-            --enable MODULE_UNLOAD \
-            --enable KPROBES \
-            --enable HAVE_KPROBES \
-            --enable KPROBE_EVENTS \
-            --enable KRETPROBES \
-            --enable OVERLAY_FS \
-            --enable KSU \
-            --enable KSU_MANUAL_HOOK \
-            --enable KSU_SUSFS \
-            --enable KSU_SUSFS_SUS_MAP \
-            --enable KSU_SUSFS_SPOOF_UNAME \
-            --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-            --enable KSU_SUSFS_SUS_SU \
-            --enable KSU_SUSFS_OPEN_REDIRECT \
-            --enable KSU_SUSFS_TRY_UMOUNT \
-            --enable USERFAULTFD \
-            --enable TMPFS \
-            --enable SHMEM \
-            --enable TMPFS_XATTR \
-            --enable TMPFS_POSIX_ACL \
-            --enable DEVTMPFS \
-            --enable LZ4_COMPRESS \
-            --enable LZ4_DECOMPRESS \
-            --enable ZSTD_COMPRESS \
-            --enable ZSTD_DECOMPRESS \
-            --enable CRYPTO_LZ4 \
-            --disable CRYPTO_LZ4HC \
-            --enable CRYPTO_ZSTD \
-            --enable CRYPTO_LZO \
-            --enable F2FS_FS \
-            --enable F2FS_FS_COMPRESSION \
-            --enable F2FS_FS_LZ4 \
-            --disable F2FS_FS_LZ4HC \
-            --enable F2FS_FS_ZSTD \
-            --enable F2FS_FS_LZO \
-            --enable F2FS_FS_LZORLE \
-            --enable EROFS_FS \
-            --enable EROFS_FS_XATTR \
-            --enable EROFS_FS_POSIX_ACL \
-            --enable EROFS_FS_SECURITY \
-            --enable EROFS_FS_ZIP \
-            --enable FUSE_FS \
-            --enable INCREMENTAL_FS \
-            --enable UNICODE \
-            --enable DM_VERITY \
-            --enable DM_SNAPSHOT \
+            --disable F2FS_IOSTAT \
+            --enable MIUI_ZRAM_MEMORY_TRACKING \
             --enable BPF \
             --enable BPF_SYSCALL \
             --enable BPF_JIT \
             --enable BPF_JIT_ALWAYS_ON \
             --enable CGROUP_BPF \
-            --enable BPF_EVENTS \
-            --enable RCU_EXPERT \
-            --enable FORCE_TASKS_TRACE_RCU \
-            --enable TASKS_TRACE_RCU \
-            --disable BPF_LSM \
-            --disable BPF_PRELOAD \
-            --disable DEBUG_INFO_BTF \
             --enable NET_CLS_BPF \
             --enable NET_ACT_BPF \
+            --enable NETFILTER_XT_MATCH_BPF \
+            --enable BPF_EVENTS \
+            --enable INET_DIAG \
             --enable PSI \
-            --enable MEMCG \
-            --enable CGROUP_SCHED \
-            --enable UCLAMP_TASK \
-            --enable UCLAMP_TASK_GROUP \
-            --enable TOUCHSCREEN_XIAOMI_TOUCHFEATURE \
-            --module CNSS2 \
-          --module ICNSS2 \
-          --module CNSS_QMI_SVC \
-          --module SLIMBUS \
-          --disable QCA_CLD_WLAN \
-            --enable MI_HARDWARE_ID \
-            --enable CPU_FREQ_GOV_SCHEDUTIL \
-            --enable THERMAL \
-            --enable CPU_THERMAL \
-            --enable DEVFREQ_THERMAL \
-            --enable THERMAL_TSENS \
-            --enable QTI_THERMAL \
-            --enable QTI_THERMAL_LIMITS_DCVS \
-            --enable MI_THERMAL_INTERFACE \
-            --disable DEBUG_KERNEL \
-            --disable DEBUG_INFO \
-            --disable KASAN \
-          --enable BPF_STREAM_PARSER \
-          --enable CGROUP_NET_PRIO \
-          --enable CGROUP_NET_CLASSID \
-          --enable IP_NF_MATCH_RPFILTER \
-          --enable IP6_NF_MATCH_RPFILTER \
-          --enable CGROUP_FREEZER \
-          --enable CGROUP_CPUACCT \
-          --enable CPUSETS \
-          --enable BLK_CGROUP \
-          --enable MEMCG_SWAP \
-          --enable ANDROID_BINDERFS \
-          --enable ANDROID_BINDER_IPC \
-          --enable SF_BINDER \
-          --enable DMABUF_HEAPS \
-          --enable DMABUF_HEAPS_SYSTEM \
-          --enable DMABUF_HEAPS_CMA \
-          --enable ASHMEM \
-          --enable F2FS_CP_OPT \
-          --enable F2FS_FS_SECURITY \
-          --set-val EROFS_FS_CLUSTER_PAGE_LIMIT 1 \
-          --disable FB \
-          --disable DRM_FBDEV_EMULATION \
-          --disable DRM_KMS_FB_HELPER \
-          --disable VT \
-          --disable VT_CONSOLE \
-          --disable HW_CONSOLE \
-          --disable DUMMY_CONSOLE \
-          --disable VGA_ARB \
-          --disable ARCH_SUNXI
-
-          ./scripts/config --file out/.config --set-val LITTLE_CPU_MASK 15 --set-val BIG_CPU_MASK 112 --set-val PRIME_CPU_MASK 128
+            --enable KSU \
+            --enable KSU_SUSFS \
+            --enable KSU_SUSFS_SUS_PATH \
+            --enable KSU_SUSFS_SUS_MOUNT \
+            --enable KSU_SUSFS_SUS_KSTAT \
+            --enable KSU_SUSFS_TRY_UMOUNT \
+            --enable KSU_SUSFS_OPEN_REDIRECT \
+            --enable KSU_SUSFS_SPOOF_UNAME \
+            --enable KSU_SUSFS_SUS_SU
           yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           yes "" | make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image
 
-          python3 - << 'BINCHECK'
-          import sys, zlib
-          data = open("out/arch/arm64/boot/Image", "rb").read()
-          idx = data.find(b"IKCFG_ST")
-          if idx == -1:
-              print("ERROR: IKCONFIG missing!")
-              sys.exit(1)
-          ik_txt = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data[idx+8:]).decode("utf-8", errors="ignore")
-          cfg = dict(line.split("=", 1) for line in ik_txt.splitlines() if line.startswith("CONFIG_") and "=" in line)
-          must_be_y = [
-              "CONFIG_KSU",
-              "CONFIG_USERFAULTFD",
-              "CONFIG_TMPFS_XATTR",
-              "CONFIG_TMPFS_POSIX_ACL",
-              "CONFIG_DEVTMPFS",
-              "CONFIG_F2FS_FS",
-              "CONFIG_F2FS_FS_COMPRESSION",
-              "CONFIG_F2FS_FS_LZ4",
-              "CONFIG_F2FS_FS_ZSTD",
-              "CONFIG_EROFS_FS",
-              "CONFIG_OVERLAY_FS",
-              "CONFIG_FUSE_FS",
-              "CONFIG_INCREMENTAL_FS",
-              "CONFIG_UNICODE",
-              "CONFIG_DM_VERITY",
-          "CONFIG_CRYPTO_SKCIPHER",
-          "CONFIG_CRYPTO_AES",
-          "CONFIG_CRYPTO_XTS",
-          "CONFIG_BPF",
-          "CONFIG_BPF_SYSCALL",
-          "CONFIG_BPF_JIT",
-          "CONFIG_BPF_JIT_ALWAYS_ON",
-          "CONFIG_CGROUP_BPF",
-          "CONFIG_NET_CLS_BPF",
-          "CONFIG_NET_ACT_BPF",
-          "CONFIG_NETFILTER_XT_MATCH_BPF",
-          "CONFIG_BPF_EVENTS",
-              "CONFIG_DM_SNAPSHOT",
-              "CONFIG_BPF",
-              "CONFIG_BPF_SYSCALL",
-              "CONFIG_CGROUP_BPF",
-              "CONFIG_BPF_JIT",
-              "CONFIG_PSI",
-              "CONFIG_MEMCG",
-              "CONFIG_CGROUP_SCHED",
-              "CONFIG_UCLAMP_TASK",
-              "CONFIG_UCLAMP_TASK_GROUP",
-              "CONFIG_KSU_SUSFS",
-              "CONFIG_BPF_EVENTS",
-              "CONFIG_NET_CLS_BPF",
-              "CONFIG_NET_ACT_BPF",
-              "CONFIG_BPF_STREAM_PARSER",
-              "CONFIG_CGROUP_FREEZER",
-              "CONFIG_ANDROID_BINDERFS",
-              "CONFIG_ASHMEM",
-          ]
-          failed = []
-          for k in must_be_y:
-              val = cfg.get(k, "NOT SET")
-              print(f"  {k:36s} : {val}")
-              if val != "y":
-                  failed.append(f"{k}={val}")
-          if failed:
-              print("FATAL: These configs are NOT =y:", failed)
-              sys.exit(1)
-          print("ALL REQUIRED A17 + USER 4 + KSU v3.4.2 CONFIGS VERIFIED =y!")
-          BINCHECK
-
-      - name: Package Direct Single Flashable AnyKernel3 Zip (No Double-Zip)
+      - name: Package MIUI/HyperOS AnyKernel3 Zip (with DTB & DTBO)
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
-
           cp out/arch/arm64/boot/Image AnyKernel3/Image
-          cp anykernel_miui/dtb AnyKernel3/dtb
-          cp anykernel_miui/dtbo.img AnyKernel3/dtbo.img
-          cp anykernel_miui/anykernel.sh AnyKernel3/anykernel.sh
+          cp ak3_miui/anykernel.sh AnyKernel3/anykernel.sh
+          cp ak3_miui/dtb AnyKernel3/dtb
+          cp ak3_miui/dtbo.img AnyKernel3/dtbo.img
+          cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-MIUI-HyperOS-KSU-Next-v3.4.2.zip *
 
-          cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-KSU-Next-v3.4.2-A17.zip .
-
-      - name: Upload Direct Single Flashable Kernel Zip
+      - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NEXTGEN-Vili-KSU-Next-v3.4.2-A17
-          path: NEXTGEN-Vili-KSU-Next-v3.4.2-A17.zip
+          name: NEXTGEN-Vili-MIUI-HyperOS-KSU-Next-v3.4.2
+          path: NEXTGEN-Vili-MIUI-HyperOS-KSU-Next-v3.4.2.zip
