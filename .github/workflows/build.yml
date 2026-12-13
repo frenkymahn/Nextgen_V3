@@ -229,6 +229,7 @@ jobs:
             --disable MIUI_OPTIMIZATIONS \
             --disable RELR \
             --disable CFI_CLANG \
+          --disable F2FS_IOSTAT \
             --enable EXPERT \
             --enable ANON_INODES \
             --enable MODULES \
