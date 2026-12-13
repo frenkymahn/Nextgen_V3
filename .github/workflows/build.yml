@@ -203,7 +203,11 @@ jobs:
             -e MACH_XIAOMI \
             -e MACH_XIAOMI_SM8350 \
             -e MACH_XIAOMI_VILI \
-            -e RESET_SIMPLE
+            -e RESET_SIMPLE \
+          -e PSTORE \
+          -e PSTORE_CONSOLE \
+          -e PSTORE_RAM \
+          -e PSTORE_PMSG
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 
           ./scripts/config --file out/.config \
