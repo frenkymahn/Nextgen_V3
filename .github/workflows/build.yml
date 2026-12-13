@@ -220,8 +220,6 @@ jobs:
             --enable ARCH_HAS_RESET_CONTROLLER \
             --enable RESET_SIMPLE \
             --enable QTI_TZ_LOG \
-            --disable MACH_XIAOMI \
-            --disable MACH_XIAOMI_SM8350 \
             --disable MIUI_OPTIMIZATIONS \
             --disable RELR \
             --disable CFI_CLANG \
