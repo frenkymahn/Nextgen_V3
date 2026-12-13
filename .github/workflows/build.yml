@@ -303,47 +303,7 @@ jobs:
           --disable ARCH_SUNXI
 
           ./scripts/config --file out/.config --set-val LITTLE_CPU_MASK 15 --set-val BIG_CPU_MASK 112 --set-val PRIME_CPU_MASK 128
-          python3 - << 'ENFORCE_TG_Y'
-import os, re, subprocess
-all_y = [l.strip() for l in open("tg_exact_y.txt") if l.strip()]
-all_m = [l.strip() for l in open("tg_exact_m.txt") if l.strip()]
-sym_set = {k[7:] for k in all_y}
-
-# Unlock promptless bool/tristate symbols in Kconfig so olddefconfig never drops them
-for root, _, files in os.walk("."):
-    if "/.git" in root or "/out" in root:
-        continue
-    for fn in files:
-        if "Kconfig" in fn:
-            p = os.path.join(root, fn)
-            txt = open(p, errors="ignore").read()
-            new_txt = re.sub(
-                r'(?m)^(config\s+(' + '|'.join(re.escape(s) for s in sym_set if len(s) > 3) + r')\s*\n(?:\s*(?:depends on|select|default|help|---help---).*\n)*?)(\s*(?:bool|tristate))\s*$',
-                r'\1\3 "Auto-enabled symbol"',
-                txt
-            )
-            if new_txt != txt:
-                open(p, "w").write(new_txt)
-
-os.makedirs("out", exist_ok=True)
-os.system("cp arch/arm64/configs/kangarooox-vili_defconfig out/.config")
-os.system('yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig')
-
-# Re-apply any symbol that still got unset and run olddefconfig once more
-cfg_txt = open("out/.config").read()
-missing = [k for k in all_y if f"{k}=y" not in cfg_txt]
-if missing:
-    with open("out/.config", "a") as f:
-        for k in missing:
-            f.write(f"\n{k}=y\n")
-    os.system('yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig')
-
-cfg_final = open("out/.config").read()
-still_missing = [k for k in all_y if f"{k}=y" not in cfg_final]
-print(f"TG+A17 =y verified: {len(all_y)-len(still_missing)}/{len(all_y)}")
-if still_missing:
-    print("Remaining arch-locked symbols:", still_missing[:25])
-ENFORCE_TG_Y
+          python3 apply_tg_config.py
           yes "" | make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image
 
           python3 - << 'BINCHECK'
