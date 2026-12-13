@@ -199,7 +199,11 @@ jobs:
             -e NETFILTER_XT_MATCH_BPF \
             -e INET_DIAG \
             -e INET_UDP_DIAG \
-            -e INET_TCP_DIAG
+            -e INET_TCP_DIAG \
+            -e MACH_XIAOMI \
+            -e MACH_XIAOMI_SM8350 \
+            -e MACH_XIAOMI_VILI \
+            -e RESET_SIMPLE
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
 
           ./scripts/config --file out/.config \
