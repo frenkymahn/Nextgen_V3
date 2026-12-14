@@ -87,8 +87,7 @@ jobs:
             --enable KSU_SUSFS_SPOOF_UNAME \
             --enable KSU_SUSFS_SUS_SU
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          sed -i 's/^quiet = quiet_/quiet = /' scripts/Kbuild.include
-          make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image
+          make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" V=2 Image
 
       - name: Package MIUI/HyperOS AnyKernel3 Zip (with DTB & DTBO)
         run: |
