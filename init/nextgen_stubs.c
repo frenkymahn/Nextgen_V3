@@ -12,3 +12,10 @@ void sort_pivot(void *base, size_t num, size_t size,
     sort(base, num, size, cmp_func, swap_func);
 }
 EXPORT_SYMBOL(sort_pivot);
+
+int __weak ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr,
+                               size_t *count_ptr, loff_t **pos)
+{
+    return 0;
+}
+EXPORT_SYMBOL(ksu_handle_vfs_read);
