@@ -165,6 +165,13 @@ typedef union {
  *	SIZE OF STATE
  **************************************************************************/
 #define LZ4_MEM_COMPRESS sizeof(LZ4_stream_t)
+#ifndef LZ4_STREAMHCSIZE
+#ifdef LZ4_STREAMHC_MINSIZE
+#define LZ4_STREAMHCSIZE LZ4_STREAMHC_MINSIZE
+#else
+#define LZ4_STREAMHCSIZE 262200
+#endif
+#endif
 #define LZ4HC_MEM_COMPRESS LZ4_STREAMHCSIZE
 
 /*-************************************************************************
