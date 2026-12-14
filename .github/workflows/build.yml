@@ -57,39 +57,31 @@ jobs:
           export PATH="$HOME/clang/bin:$PATH"
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 kangaroox-vili_defconfig
           ./scripts/config --file out/.config \
-            --set-str LOCALVERSION "-NEXTGEN" \
-            --disable F2FS_IOSTAT \
-            --disable F2FS_FS_LZ4HC \
-            --disable LTO_CLANG \
-            --enable LTO_NONE \
-            --set-val LITTLE_CPU_MASK 15 \
-            --set-val BIG_CPU_MASK 112 \
-            --set-val PRIME_CPU_MASK 128 \
             --enable MIUI_ZRAM_MEMORY_TRACKING \
+            --enable MIGT \
+            --enable MIHW \
+            --enable LTO \
+            --enable LTO_CLANG \
+            --enable THINLTO \
+            --disable LTO_NONE \
+            --enable CFI_CLANG \
+            --enable CFI_CLANG_SHADOW \
+            --disable RELR \
+            --enable KSU \
+            --enable KSU_SUSFS \
+            --enable OVERLAY_FS \
+            --enable TMPFS_XATTR \
             --enable BPF \
             --enable BPF_SYSCALL \
             --enable BPF_JIT \
-            --enable BPF_JIT_ALWAYS_ON \
             --enable CGROUP_BPF \
-            --enable NET_CLS_BPF \
-            --enable NET_ACT_BPF \
-            --enable NETFILTER_XT_MATCH_BPF \
-            --enable BPF_EVENTS \
-            --enable INET_DIAG \
-            --enable PSI \
-            --enable KSU \
-            --enable KSU_SUSFS \
-            --enable KSU_SUSFS_SUS_PATH \
-            --enable KSU_SUSFS_SUS_MOUNT \
-            --enable KSU_SUSFS_SUS_KSTAT \
-            --enable KSU_SUSFS_TRY_UMOUNT \
-            --enable KSU_SUSFS_OPEN_REDIRECT \
-            --enable KSU_SUSFS_SPOOF_UNAME \
-            --enable KSU_SUSFS_SUS_SU
+            --disable F2FS_FS_LZ4HC
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          echo "=== VERIFYING CRITICAL MIUI/HYPEROS/LTO CONFIGS ==="
+          grep -E "CONFIG_(MIUI_ZRAM_MEMORY_TRACKING|MIGT|MIHW|THINLTO|CFI_CLANG|KSU|SUSFS)=" out/.config || true
           stdbuf -oL -eL make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image
 
-      - name: Package MIUI/HyperOS AnyKernel3 Zip (Image Only)
+      - name: Package MIUI/HyperOS AnyKernel3 Zip (Image + Clean modules.load)
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
@@ -125,6 +117,23 @@ PATCH_VBMETA_FLAG=auto;
 dump_boot;
 write_boot;
 ## end boot install
+
+## vendor_boot - clear stale modules.load without touching DTB
+BLOCK=vendor_boot;
+IS_SLOT_DEVICE=1;
+RAMDISK_COMPRESSION=auto;
+PATCH_VBMETA_FLAG=auto;
+
+reset_ak;
+split_boot;
+unpack_ramdisk;
+
+find $AKHOME/ramdisk/lib/modules -name "modules.load" -exec sh -c 'echo -n > {}' \;
+find $AKHOME/ramdisk/lib/modules -name "modules.dep" -exec sh -c 'echo -n > {}' \;
+
+repack_ramdisk;
+flash_boot;
+## end vendor_boot install
 AKEOF
           chmod 755 AnyKernel3/anykernel.sh
           cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-MIUI-HyperOS-KSU-Next-v3.4.2.zip *
