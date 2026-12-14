@@ -4295,3 +4295,15 @@ const struct proc_ns_operations mntns_operations = {
 	.install	= mntns_install,
 	.owner		= mntns_owner,
 };
+
+int path_umount(struct path *path, int flags)
+{
+struct mount *mnt = real_mount(path->mnt);
+int ret;
+
+ret = do_umount(mnt, flags);
+dput(path->dentry);
+mntput_no_expire(mnt);
+return ret;
+}
+EXPORT_SYMBOL(path_umount);
