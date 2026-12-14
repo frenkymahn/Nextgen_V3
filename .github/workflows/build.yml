@@ -89,15 +89,45 @@ jobs:
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
           stdbuf -oL -eL make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image
 
-      - name: Package MIUI/HyperOS AnyKernel3 Zip (with DTB & DTBO)
+      - name: Package MIUI/HyperOS AnyKernel3 Zip (Image Only)
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
           cp out/arch/arm64/boot/Image AnyKernel3/Image
-          cp ak3_miui/anykernel.sh AnyKernel3/anykernel.sh
-          cp ak3_miui/dtb AnyKernel3/dtb
-          cp ak3_miui/dtbo.img AnyKernel3/dtbo.img
-          cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-MIUI-HyperOS-KSU-Next-v3.4.2.zip *
+          cat << 'AKEOF' > AnyKernel3/anykernel.sh
+### AnyKernel3 Ramdisk Mod Script
+## osm0sis @ xda-developers
 
+### AnyKernel setup
+properties() { '
+kernel.string=NEXTGEN Kernel (KSU-Next v3.4.2-legacy + SUSFS) by FrenkyMahn
+do.devicecheck=1
+do.modules=0
+do.systemless=1
+do.cleanup=1
+do.cleanuponabort=0
+device.name1=Xiaomi 11T Pro
+device.name2=vililahaina
+device.name3=vili
+supported.versions=11.0-17.0
+supported.patchlevels=
+supported.vendorpatchlevels=
+'; }
+
+### AnyKernel install
+BLOCK=boot;
+IS_SLOT_DEVICE=1;
+RAMDISK_COMPRESSION=auto;
+PATCH_VBMETA_FLAG=auto;
+
+. tools/ak3-core.sh && passthrough;
+
+dump_boot;
+write_boot;
+## end boot install
+AKEOF
+          chmod 755 AnyKernel3/anykernel.sh
+          cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-MIUI-HyperOS-KSU-Next-v3.4.2.zip *
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
