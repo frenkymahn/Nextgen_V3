@@ -1,60 +1,44 @@
-name: Build MIUI/HyperOS NEXTGEN Kernel (vili)
+name: Build NEXTGEN Kernel (Xiaomi 11T Pro / vili)
 
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
   build:
+    name: Build Vili MIUI/HyperOS Kernel
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+
     steps:
       - name: Checkout Kernel Source
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc cpio bison build-essential ccache curl flex git libssl-dev libelf-dev python3 zip unzip
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev lld llvm python3 tar unzip wget zip zstd
 
-      - name: Setup KernelSU-Next (Legacy 5.4 + Manager v3.4.2) & Android 17 5.10.210 Spoofer
+      - name: Setup KernelSU-Next & SUSFS
         run: |
-          rm -rf drivers/kernelsu KernelSU-Next
-          git clone --depth=1 --branch legacy https://github.com/KernelSU-Next/KernelSU-Next.git
-          python3 - << 'PY'
-          import re, glob
-          for p in glob.glob("KernelSU-Next/kernel/**/*.c", recursive=True) + glob.glob("KernelSU-Next/kernel/**/*.h", recursive=True):
-              txt = open(p, errors="ignore").read()
-              new_txt = re.sub(r'(#define\s+KSU_VERSION\s+)(\d+)', r'\g<1>30402', txt)
-              new_txt = re.sub(r'(ccflags-y\s*\+=\s*-DKSU_VERSION=)(\d+)', r'\g<1>30402', new_txt)
-              if new_txt != txt:
-                  open(p, "w").write(new_txt)
-          kp = "KernelSU-Next/kernel/Kconfig"
-          ktxt = open(kp).read()
-          open(kp, "w").write(ktxt)
-
-          # Spoof 5.10.210 for init (PID 1) & bpfloader so HyperOS / Android 17 boots cleanly
-          sys_p = "kernel/sys.c"
-          stxt = open(sys_p).read()
-          if "5.10.210-NEXTGEN" not in stxt:
-              hook = 'if (current->pid == 1 || !strcmp(current->comm, "init") || strstr(current->comm, "bpfloader")) { strcpy(tmp.release, "5.10.210-NEXTGEN"); }'
-              stxt = stxt.replace("if (copy_to_user(name, &tmp, sizeof(tmp)))", hook + "\n\tif (copy_to_user(name, &tmp, sizeof(tmp)))", 1)
-              open(sys_p, "w").write(stxt)
-          PY
-          ln -sf ../KernelSU-Next/kernel drivers/kernelsu
-          grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-          grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          if [ ! -d "KernelSU-Next" ]; then
+            curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s legacy
+          fi
 
       - name: Setup AOSP Clang 20.0.0 (r547379)
         run: |
-          mkdir -p $HOME/clang
-          curl -fL --retry 5 --retry-delay 5 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz -o clang.tar.gz
-          tar -xzf clang.tar.gz -C $HOME/clang
+          mkdir -p clang
+          wget -q https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz -O clang.tar.gz
+          tar -xzf clang.tar.gz -C clang
           rm -f clang.tar.gz
 
-      - name: Build MIUI/HyperOS Kernel Image
+      - name: Configure Kernel (eBPF + MIUI/HyperOS 1-4 + Android 14-17 + ThinLTO/CFI)
         run: |
-          export PATH="$HOME/clang/bin:$PATH"
+          export PATH="$PWD/clang/bin:$PATH"
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 kangaroox-vili_defconfig
           ./scripts/config --file out/.config \
             --enable MIUI_ZRAM_MEMORY_TRACKING \
@@ -67,18 +51,29 @@ jobs:
             --enable CFI_CLANG \
             --enable CFI_CLANG_SHADOW \
             --disable RELR \
+            --enable BPF \
+            --enable BPF_SYSCALL \
+            --enable BPF_JIT \
+            --enable BPF_JIT_ALWAYS_ON \
+            --enable CGROUP_BPF \
+            --enable NET_CLS_BPF \
+            --enable NET_ACT_BPF \
+            --enable NETFILTER_XT_MATCH_BPF \
+            --enable BPF_EVENTS \
+            --enable BPF_STREAM_PARSER \
+            --enable LWTUNNEL_BPF \
             --enable KSU \
             --enable KSU_SUSFS \
             --enable OVERLAY_FS \
             --enable TMPFS_XATTR \
-            --enable BPF \
-            --enable BPF_SYSCALL \
-            --enable BPF_JIT \
-            --enable CGROUP_BPF \
             --disable F2FS_FS_LZ4HC
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          echo "=== VERIFYING CRITICAL MIUI/HYPEROS/LTO CONFIGS ==="
-          grep -E "CONFIG_(MIUI_ZRAM_MEMORY_TRACKING|MIGT|MIHW|THINLTO|CFI_CLANG|KSU|SUSFS)=" out/.config || true
+          echo "=== VERIFYING CRITICAL eBPF / MIUI / LTO CONFIGS ==="
+          grep -E "CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|BPF_JIT_ALWAYS_ON|CGROUP_BPF|NET_CLS_BPF|NET_ACT_BPF|NETFILTER_XT_MATCH_BPF|BPF_EVENTS|MIUI_ZRAM_MEMORY_TRACKING|MIGT|MIHW|THINLTO|CFI_CLANG|KSU|SUSFS)=" out/.config || true
+
+      - name: Build Vili Kernel Image
+        run: |
+          export PATH="$PWD/clang/bin:$PATH"
           stdbuf -oL -eL make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image
 
       - name: Package MIUI/HyperOS AnyKernel3 Zip (Image + Clean modules.load)
@@ -87,56 +82,58 @@ jobs:
           rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk
           cp out/arch/arm64/boot/Image AnyKernel3/Image
           cat << 'AKEOF' > AnyKernel3/anykernel.sh
-### AnyKernel3 Ramdisk Mod Script
-## osm0sis @ xda-developers
+          ### AnyKernel3 Ramdisk Mod Script
+          ## osm0sis @ xda-developers
 
-### AnyKernel setup
-properties() { '
-kernel.string=NEXTGEN Kernel (KSU-Next v3.4.2-legacy + SUSFS) by FrenkyMahn
-do.devicecheck=1
-do.modules=0
-do.systemless=1
-do.cleanup=1
-do.cleanuponabort=0
-device.name1=Xiaomi 11T Pro
-device.name2=vililahaina
-device.name3=vili
-supported.versions=11.0-17.0
-supported.patchlevels=
-supported.vendorpatchlevels=
-'; }
+          ### AnyKernel setup
+          properties() { '
+          kernel.string=NEXTGEN Kernel (KSU-Next v3.4.2-legacy + SUSFS) by FrenkyMahn
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=Xiaomi 11T Pro
+          device.name2=vililahaina
+          device.name3=vili
+          supported.versions=11.0-17.0
+          supported.patchlevels=
+          supported.vendorpatchlevels=
+          '; }
 
-### AnyKernel install
-BLOCK=boot;
-IS_SLOT_DEVICE=1;
-RAMDISK_COMPRESSION=auto;
-PATCH_VBMETA_FLAG=auto;
+          ### AnyKernel install
+          BLOCK=boot;
+          IS_SLOT_DEVICE=1;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
 
-. tools/ak3-core.sh && passthrough;
+          . tools/ak3-core.sh && passthrough;
 
-dump_boot;
-write_boot;
-## end boot install
+          dump_boot;
+          write_boot;
+          ## end boot install
 
-## vendor_boot - clear stale modules.load without touching DTB
-BLOCK=vendor_boot;
-IS_SLOT_DEVICE=1;
-RAMDISK_COMPRESSION=auto;
-PATCH_VBMETA_FLAG=auto;
+          ## vendor_boot - clear stale modules.load without touching DTB
+          BLOCK=vendor_boot;
+          IS_SLOT_DEVICE=1;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
 
-reset_ak;
-split_boot;
-unpack_ramdisk;
+          reset_ak;
+          split_boot;
+          unpack_ramdisk;
 
-find $AKHOME/ramdisk/lib/modules -name "modules.load" -exec sh -c 'echo -n > {}' \;
-find $AKHOME/ramdisk/lib/modules -name "modules.dep" -exec sh -c 'echo -n > {}' \;
+          find $AKHOME/ramdisk/lib/modules -name "modules.load" -exec sh -c 'echo -n > {}' \;
+          find $AKHOME/ramdisk/lib/modules -name "modules.dep" -exec sh -c 'echo -n > {}' \;
 
-repack_ramdisk;
-flash_boot;
-## end vendor_boot install
-AKEOF
+          repack_ramdisk;
+          flash_boot;
+          ## end vendor_boot install
+          AKEOF
+          sed -i 's/^          //' AnyKernel3/anykernel.sh
           chmod 755 AnyKernel3/anykernel.sh
           cd AnyKernel3 && zip -r9 ../NEXTGEN-Vili-MIUI-HyperOS-KSU-Next-v3.4.2.zip *
+
       - name: Upload Kernel Artifact
         uses: actions/upload-artifact@v4
         with:
