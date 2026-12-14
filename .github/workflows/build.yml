@@ -31,9 +31,6 @@ jobs:
                   open(p, "w").write(new_txt)
           kp = "KernelSU-Next/kernel/Kconfig"
           ktxt = open(kp).read()
-          ktxt = re.sub(r'(config\s+KSU\b[\s\S]*?)\btristate\b', r'\1bool', ktxt, count=1)
-          ktxt = re.sub(r'(config\s+KSU\b[\s\S]*?)\bdefault\s+n\b', r'\1default y', ktxt, count=1)
-          ktxt = re.sub(r'(config\s+KSU\b[\s\S]*?)\n\s*depends on[^\n]*', r'\1', ktxt, count=1)
           open(kp, "w").write(ktxt)
 
           # Spoof 5.10.210 for init (PID 1) & bpfloader so HyperOS / Android 17 boots cleanly
@@ -58,7 +55,7 @@ jobs:
       - name: Build MIUI/HyperOS Kernel Image
         run: |
           export PATH="$HOME/clang/bin:$PATH"
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 nextgen_miui_defconfig
+          KCONFIG_NONINTERACTIVE=1 make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 nextgen_miui_defconfig < /dev/null
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-NEXTGEN" \
             --disable F2FS_IOSTAT \
@@ -86,8 +83,8 @@ jobs:
             --enable KSU_SUSFS_OPEN_REDIRECT \
             --enable KSU_SUSFS_SPOOF_UNAME \
             --enable KSU_SUSFS_SUS_SU
-          yes "" | make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          yes "" | make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image
+          KCONFIG_NONINTERACTIVE=1 make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig < /dev/null
+          KCONFIG_NONINTERACTIVE=1 make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image < /dev/null
 
       - name: Package MIUI/HyperOS AnyKernel3 Zip (with DTB & DTBO)
         run: |
