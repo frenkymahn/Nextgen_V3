@@ -62,6 +62,9 @@ jobs:
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-NEXTGEN" \
             --disable F2FS_IOSTAT \
+            --set-val LITTLE_CPU_MASK 15 \
+            --set-val BIG_CPU_MASK 112 \
+            --set-val PRIME_CPU_MASK 128 \
             --enable MIUI_ZRAM_MEMORY_TRACKING \
             --enable BPF \
             --enable BPF_SYSCALL \
