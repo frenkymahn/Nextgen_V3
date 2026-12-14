@@ -55,7 +55,7 @@ jobs:
       - name: Build MIUI/HyperOS Kernel Image
         run: |
           export PATH="$HOME/clang/bin:$PATH"
-          KCONFIG_NONINTERACTIVE=1 make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 nextgen_miui_defconfig < /dev/null
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 kangaroox-vili_defconfig
           ./scripts/config --file out/.config \
             --set-str LOCALVERSION "-NEXTGEN" \
             --disable F2FS_IOSTAT \
@@ -85,8 +85,8 @@ jobs:
             --enable KSU_SUSFS_OPEN_REDIRECT \
             --enable KSU_SUSFS_SPOOF_UNAME \
             --enable KSU_SUSFS_SUS_SU
-          KCONFIG_NONINTERACTIVE=1 make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig < /dev/null
-          KCONFIG_NONINTERACTIVE=1 make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" V=1 Image < /dev/null
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          make -j$(nproc --all) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-incompatible-function-pointer-types -Wno-unused-function -Wno-error=unused-function" Image
 
       - name: Package MIUI/HyperOS AnyKernel3 Zip (with DTB & DTBO)
         run: |
